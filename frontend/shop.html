@@ -279,30 +279,54 @@
         return;
       }
 
-      grid.innerHTML = filtered.map(prod => {
-        const id = prod._id || prod.id || prod.name;
-        const img = (prod.images && prod.images[0]) || prod.image || "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600";
+      grid.innerHTML = filtered.map((prod, idx) => {
+        const img = NileStore.safeImg((prod.images && prod.images[0]) || prod.image);
         const isHearted = NileStore.isWishlisted(prod.name);
 
         return `
-          <div class="shop-card" onclick="window.location.href='product.html?id=${encodeURIComponent(id)}&name=${encodeURIComponent(prod.name)}&price=${prod.price}'">
+          <div class="shop-card" data-shop-idx="${idx}">
             <div class="card-img-wrap">
-              <img src="${img}" alt="${prod.name}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'">
+              <img src="${NileStore.esc(img)}" alt="${NileStore.esc(prod.name)}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'">
             </div>
-            <div class="card-cat">${prod.category || "General"}</div>
-            <h4>${prod.name}</h4>
+            <div class="card-cat">${NileStore.esc(prod.category || "General")}</div>
+            <h4>${NileStore.esc(prod.name)}</h4>
             <div class="price">$${Number(prod.price).toFixed(2)}</div>
             <div class="card-actions">
-              <button class="btn-add" onclick="event.stopPropagation(); NileStore.addToCart({ id: '${id}', name: '${prod.name.replace(/'/g, "\\'")}', price: ${prod.price}, image: '${img}', category: '${prod.category}' })">
+              <button type="button" class="btn-add" data-shop-add="${idx}">
                 Add to Cart <i class="fa-solid fa-plus"></i>
               </button>
-              <button class="btn-heart ${isHearted ? 'active' : ''}" onclick="event.stopPropagation(); toggleHeart(this, { id: '${id}', name: '${prod.name.replace(/'/g, "\\'")}', price: ${prod.price}, image: '${img}', category: '${prod.category}' })" title="Wishlist">
+              <button type="button" class="btn-heart ${isHearted ? 'active' : ''}" data-shop-heart="${idx}" title="Wishlist">
                 <i class="fa-${isHearted ? 'solid' : 'regular'} fa-heart"></i>
               </button>
             </div>
           </div>
         `;
       }).join("");
+
+      grid.querySelectorAll("[data-shop-idx]").forEach(card => {
+        card.addEventListener("click", () => {
+          const prod = filtered[Number(card.dataset.shopIdx)];
+          if (!prod) return;
+          const id = prod._id || prod.id || prod.name;
+          window.location.href = `product.html?id=${encodeURIComponent(id)}&name=${encodeURIComponent(prod.name)}&price=${encodeURIComponent(prod.price)}`;
+        });
+      });
+
+      grid.querySelectorAll("[data-shop-add]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prod = filtered[Number(btn.dataset.shopAdd)];
+          if (prod) NileStore.addToCart(prod);
+        });
+      });
+
+      grid.querySelectorAll("[data-shop-heart]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prod = filtered[Number(btn.dataset.shopHeart)];
+          if (prod) toggleHeart(btn, prod);
+        });
+      });
     }
 
     function toggleHeart(btn, prod) {

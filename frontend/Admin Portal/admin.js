@@ -125,6 +125,14 @@ async function apiCall(endpoint, method = "GET", body = null) {
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, options);
     const json = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      toast(json.message || "Administrator authentication required.");
+      localStorage.removeItem("adminToken");
+      setTimeout(() => {
+        window.location.href = "../login.html";
+      }, 900);
+      return null;
+    }
     if (!res.ok) {
       throw new Error(json.message || `API error ${res.status}`);
     }

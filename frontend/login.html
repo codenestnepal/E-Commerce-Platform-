@@ -154,29 +154,28 @@ form.addEventListener("submit", async (e) => {
     submitBtn.textContent = "Signing In...";
 
     try {
-        // If email looks like admin, attempt admin login first or fallback to standard auth
-        let res = await fetch(`${API_BASE}/api/v1/admin/login`, {
+        const authRes = await fetch(`${API_BASE}/auth/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email, password })
         });
-        
-        let data = await res.json().catch(() => ({}));
-
-        if (!res.ok || !data.success) {
-            // Attempt standard /auth/login
-            const authRes = await fetch(`${API_BASE}/auth/login`, {
+        let data = await authRes.json().catch(() => ({}));
+        if (authRes.ok && (data.success || data.jwtToken)) {
+            data = {
+                success: true,
+                token: data.jwtToken,
+                user: data.user || { role: data.role, email: data.email }
+            };
+        } else {
+            // Fallback to /api/v1/admin/login if user exists only in admin store
+            const adminRes = await fetch(`${API_BASE}/api/v1/admin/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email, password })
             });
-            const authData = await authRes.json().catch(() => ({}));
-            if (authRes.ok && (authData.success || authData.jwtToken)) {
-                data = {
-                    success: true,
-                    token: authData.jwtToken,
-                    user: authData.user || { role: authData.role, email: authData.email }
-                };
+            const adminData = await adminRes.json().catch(() => ({}));
+            if (adminRes.ok && adminData.success) {
+                data = adminData;
             }
         }
 
@@ -185,15 +184,26 @@ form.addEventListener("submit", async (e) => {
             msgBox.textContent = "Login successful! Redirecting...";
 
             const token = data.token || data.jwtToken;
-            localStorage.setItem("jwtToken", token);
-            localStorage.setItem("adminToken", token);
-            localStorage.setItem("userEmail", email);
+            const role = (data.user && data.user.role) || data.role || "user";
+            const isAdmin = role === "admin" || role === "Super Admin" || role === "Manager";
 
-            const role = (data.user && data.user.role) || (data.role) || "user";
+            localStorage.setItem("jwtToken", token);
+            localStorage.setItem("userEmail", (data.user && data.user.email) || email);
             localStorage.setItem("userRole", role);
 
+            if (isAdmin) {
+                localStorage.setItem("adminToken", token);
+            } else {
+                localStorage.removeItem("adminToken");
+            }
+            if (role === "vendor") {
+                localStorage.setItem("vendorToken", token);
+            } else {
+                localStorage.removeItem("vendorToken");
+            }
+
             setTimeout(() => {
-                if (role === "admin" || role === "Super Admin" || role === "Manager" || email.includes("admin")) {
+                if (isAdmin) {
                     window.location.href = "Admin Portal/admin.html";
                 } else if (role === "vendor") {
                     window.location.href = "Vendor Portal/vendor.html";

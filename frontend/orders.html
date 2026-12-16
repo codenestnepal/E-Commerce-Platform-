@@ -190,29 +190,30 @@ async function loadOrders() {
   }
 
   container.innerHTML = orders.map(order => {
-    const num = order.orderNumber || order._id || "ORD-000000";
-    const status = order.status || "pending";
+    const num = String(order.orderNumber || order._id || "ORD-000000");
+    const status = String(order.status || "pending");
+    const safeStatusClass = ["pending", "paid", "processing", "shipped", "delivered", "cancelled"].includes(status) ? status : "pending";
     const total = Number(order.totalAmount || 0).toFixed(2);
     const date = order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "Recent";
     const canCancel = status === "pending" || status === "processing";
 
     const itemsHtml = (order.items || []).map(it => `
       <tr>
-        <td><strong>${it.name}</strong></td>
-        <td>Qty: ${it.quantity}</td>
+        <td><strong>${NileStore.esc(it.name)}</strong></td>
+        <td>Qty: ${Number(it.quantity)}</td>
         <td style="text-align:right;">$${(Number(it.price) * Number(it.quantity)).toFixed(2)}</td>
       </tr>
     `).join("");
 
     return `
-      <div class="order-card" id="card-${num}">
+      <div class="order-card" id="card-${NileStore.esc(num)}">
         <div class="order-header-row">
           <div class="order-id-group">
-            <h3>Order #${num}</h3>
-            <span>Placed on ${date} • Payment: ${order.paymentMethod || "COD"} (${order.paymentStatus || "pending"})</span>
+            <h3>Order #${NileStore.esc(num)}</h3>
+            <span>Placed on ${NileStore.esc(date)} • Payment: ${NileStore.esc(order.paymentMethod || "COD")} (${NileStore.esc(order.paymentStatus || "pending")})</span>
           </div>
           <div>
-            <span class="status-tag ${status}">${status}</span>
+            <span class="status-tag ${safeStatusClass}">${NileStore.esc(status)}</span>
           </div>
         </div>
 
@@ -231,41 +232,50 @@ async function loadOrders() {
             <span class="order-total-price">$${total}</span>
           </div>
           <div>
-            ${canCancel ? `<button class="btn-cancel" onclick="cancelOrder('${num}')">Cancel Order</button>` : ''}
+            ${canCancel ? `<button type="button" class="btn-cancel" data-cancel-order="${NileStore.esc(num)}">Cancel Order</button>` : ''}
           </div>
         </div>
       </div>
     `;
   }).join("");
+
+  container.querySelectorAll("[data-cancel-order]").forEach(btn => {
+    btn.addEventListener("click", () => cancelOrder(btn.dataset.cancelOrder));
+  });
 }
 
 async function cancelOrder(orderNum) {
   if (!confirm(`Are you sure you want to cancel order #${orderNum}?`)) return;
 
   const token = localStorage.getItem("jwtToken");
+  if (!token) {
+    NileStore.toast("Please sign in to cancel an order.", "notice");
+    return;
+  }
+
   try {
     const res = await fetch(`${API_BASE}/api/v1/orders/${encodeURIComponent(orderNum)}/cancel`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+        Authorization: `Bearer ${token}`
       }
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) {
       NileStore.toast("Order cancelled successfully.", "notice");
+      const lastOrder = JSON.parse(localStorage.getItem("nile_last_order") || "null");
+      if (lastOrder && (lastOrder.orderNumber === orderNum || lastOrder._id === orderNum)) {
+        lastOrder.status = "cancelled";
+        localStorage.setItem("nile_last_order", JSON.stringify(lastOrder));
+      }
     } else {
-      NileStore.toast(data.message || "Order marked cancelled.", "notice");
+      NileStore.toast(data.message || "Failed to cancel order.", "notice");
+      return;
     }
   } catch (e) {
-    NileStore.toast("Order marked cancelled.", "notice");
-  }
-
-  // Update local storage representation
-  const lastOrder = JSON.parse(localStorage.getItem("nile_last_order") || "null");
-  if (lastOrder && (lastOrder.orderNumber === orderNum || lastOrder._id === orderNum)) {
-    lastOrder.status = "cancelled";
-    localStorage.setItem("nile_last_order", JSON.stringify(lastOrder));
+    NileStore.toast("Network error while cancelling order.", "notice");
+    return;
   }
 
   loadOrders();

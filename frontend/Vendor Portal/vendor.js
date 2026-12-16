@@ -15,16 +15,39 @@ function getAuthToken() {
   return localStorage.getItem("vendorToken") || localStorage.getItem("jwtToken") || "";
 }
 
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[c]));
+}
+
 async function apiFetch(endpoint, options = {}) {
   const token = getAuthToken();
+  if (!token) {
+    window.location.href = "../login.html";
+    return null;
+  }
   const headers = {
     "Content-Type": "application/json",
-    ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+    "Authorization": `Bearer ${token}`,
     ...(options.headers || {})
   };
 
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, { credentials: "omit", ...options, headers });
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      toast(errData.message || "Vendor authorization required.");
+      localStorage.removeItem("vendorToken");
+      setTimeout(() => {
+        window.location.href = "../login.html";
+      }, 900);
+      return null;
+    }
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.message || `API error ${res.status}`);
@@ -106,8 +129,15 @@ function renderProducts(){
   const el=document.getElementById('productList');
   if(!products.length){ el.innerHTML='<tr><td colspan="4" class="empty">No products yet. Add your first one above.</td></tr>'; }
   else{
-    el.innerHTML = products.map((p,i)=>`<tr><td>${p.name}</td><td>${Number(p.price).toFixed(2)}</td><td>${p.stock}</td>
-      <td class="row-actions"><button onclick="removeProduct('${p._id || i}', ${i})">Remove</button></td></tr>`).join('');
+    el.innerHTML = products.map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${Number(p.price).toFixed(2)}</td><td>${Number(p.stock)}</td>
+      <td class="row-actions"><button type="button" data-vp-remove-prod="${i}">Remove</button></td></tr>`).join('');
+    el.querySelectorAll('[data-vp-remove-prod]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-vp-remove-prod'));
+        const p = products[idx];
+        if (p) removeProduct(p._id || idx, idx);
+      });
+    });
   }
   document.getElementById('statProducts').textContent = products.length;
 }
@@ -177,7 +207,7 @@ function renderCategories(){
   el.innerHTML = categories.map((c,i)=>{
     const name = typeof c === 'object' ? c.name : c;
     const count = typeof c === 'object' ? (c.productCount || 0) : 0;
-    return `<tr><td>${name}</td><td>${count}</td><td class="row-actions"><button onclick="removeCategory(${i})">Remove</button></td></tr>`;
+    return `<tr><td>${esc(name)}</td><td>${Number(count)}</td><td class="row-actions"><button type="button" onclick="removeCategory(${i})">Remove</button></td></tr>`;
   }).join('');
 }
 
@@ -228,8 +258,15 @@ async function loadPromotions() {
 function renderPromos(){
   const el=document.getElementById('promoList');
   if(!promos.length){ el.innerHTML='<tr><td colspan="3" class="empty">No promotions running.</td></tr>'; return; }
-  el.innerHTML = promos.map((pr,i)=>`<tr><td>${pr.name}</td><td>${pr.discount}%</td>
-    <td class="row-actions"><button onclick="removePromo('${pr._id || i}', ${i})">Remove</button></td></tr>`).join('');
+  el.innerHTML = promos.map((pr,i)=>`<tr><td>${esc(pr.name)}</td><td>${Number(pr.discount)}%</td>
+    <td class="row-actions"><button type="button" data-vp-remove-promo="${i}">Remove</button></td></tr>`).join('');
+  el.querySelectorAll('[data-vp-remove-promo]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-vp-remove-promo'));
+      const pr = promos[idx];
+      if (pr) removePromo(pr._id || idx, idx);
+    });
+  });
 }
 
 async function addPromotion(){
@@ -291,7 +328,7 @@ async function renderInventory(){
   if(!list.length){ el.innerHTML='<tr><td colspan="3" class="empty">Add products to see stock levels here.</td></tr>'; return; }
   el.innerHTML = list.map(p=>{
     const low = p.isLow !== undefined ? p.isLow : (Number(p.stock) <= 5);
-    return `<tr><td>${p.name}</td><td>${p.stock}</td><td><span class="tag ${low?'low':'ok'}">${low?'Low stock':'In stock'}</span></td></tr>`;
+    return `<tr><td>${esc(p.name)}</td><td>${Number(p.stock)}</td><td><span class="tag ${low?'low':'ok'}">${low?'Low stock':'In stock'}</span></td></tr>`;
   }).join('');
 }
 
@@ -306,8 +343,8 @@ async function loadOrders() {
 
 function renderOrders(){
   const el=document.getElementById('orderList');
-  el.innerHTML = orders.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${Number(o.amount).toFixed(2)}</td>
-    <td><span class="tag ${o.status}">${o.status}</span></td></tr>`).join('');
+  el.innerHTML = orders.map(o=>`<tr><td>${esc(o.id)}</td><td>${esc(o.customer)}</td><td>${Number(o.amount).toFixed(2)}</td>
+    <td><span class="tag ${esc(o.status)}">${esc(o.status)}</span></td></tr>`).join('');
   document.getElementById('statOrders').textContent = orders.filter(o=>o.status==='pending').length;
   const total = orders.filter(o=>o.status==='paid'||o.status==='delivered').reduce((s,o)=>s+Number(o.amount),0);
   document.getElementById('statSales').textContent = ''+total.toFixed(2);
@@ -348,7 +385,7 @@ async function loadNotifications() {
 function renderNotifications(){
   const el=document.getElementById('notifPanel');
   el.innerHTML = notifications.map(n=>`<div class="notif-item"><div class="notif-dot"></div>
-    <div><div>${n.text}</div><div class="notif-time">${n.time}</div></div></div>`).join('');
+    <div><div>${esc(n.text)}</div><div class="notif-time">${esc(n.time)}</div></div></div>`).join('');
   document.getElementById('statNotifs').textContent = notifications.length;
 }
 
@@ -398,7 +435,9 @@ async function loadProfile(){
 
 function logout(){
   localStorage.removeItem("vendorToken");
+  localStorage.removeItem("jwtToken");
   toast('You have been logged out.');
+  setTimeout(() => { window.location.href = "../login.html"; }, 900);
 }
 
 // Initialize all sections

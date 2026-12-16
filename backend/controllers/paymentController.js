@@ -1,8 +1,11 @@
 const crypto = require("crypto");
+
 let Razorpay;
 try {
   Razorpay = require("razorpay");
-} catch (e) {}
+} catch (e) {
+  Razorpay = null;
+}
 
 let razorpayInstance = null;
 if (Razorpay && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
@@ -16,13 +19,57 @@ if (Razorpay && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) 
   }
 }
 
+// Track sandbox orders created on this server when live Razorpay is not configured (dev only)
+const sandboxPaymentOrders = new Map();
+
+function verifyRazorpaySignature(orderId, paymentId, signature, secret) {
+  if (!orderId || !paymentId || !signature || !secret) return false;
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${orderId}|${paymentId}`)
+    .digest("hex");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const providedBuf = Buffer.from(String(signature), "utf8");
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+function verifyPaymentEvidence({ razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
+  if (!razorpayOrderId || !razorpayPaymentId) {
+    return { valid: false, message: "Payment order ID and payment ID are required." };
+  }
+
+  const secret = process.env.RAZORPAY_KEY_SECRET;
+  if (secret) {
+    if (!razorpaySignature) {
+      return { valid: false, message: "Payment signature is required." };
+    }
+    if (!verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret)) {
+      return { valid: false, message: "Payment signature verification failed." };
+    }
+    return { valid: true };
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    return { valid: false, message: "Payment gateway secret is not configured in production." };
+  }
+
+  const sandboxOrder = sandboxPaymentOrders.get(razorpayOrderId);
+  if (!sandboxOrder || !sandboxOrder.verified || sandboxOrder.paymentId !== razorpayPaymentId) {
+    return { valid: false, message: "Sandbox payment has not been verified." };
+  }
+
+  return { valid: true };
+}
+
 // -------------------------------------------------------------
 // GET PAYMENT CONFIG (PUBLIC KEYS & METHODS)
 // -------------------------------------------------------------
 const getPaymentConfig = (req, res) => {
   return res.status(200).json({
     success: true,
-    razorpayKeyId: process.env.RAZORPAY_KEY_ID || "rzp_test_placeholder_key",
+    sandbox: !razorpayInstance,
+    razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
     currency: "USD",
     availableMethods: ["COD", "Razorpay", "Card"]
   });
@@ -34,29 +81,31 @@ const getPaymentConfig = (req, res) => {
 const createPaymentOrder = async (req, res) => {
   try {
     const { amount, currency = "USD", receipt } = req.body;
-    if (!amount || Number(amount) <= 0) {
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ success: false, message: "Valid amount is required." });
     }
 
-    // Convert to smallest currency unit (cents / paise)
-    const amountInSubunits = Math.round(Number(amount) * 100);
+    const amountInSubunits = Math.round(numAmount * 100);
 
     if (razorpayInstance) {
-      try {
-        const order = await razorpayInstance.orders.create({
-          amount: amountInSubunits,
-          currency,
-          receipt: receipt || `rcpt_${Date.now()}`
-        });
-        return res.status(200).json({ success: true, order });
-      } catch (rzpErr) {
-        console.warn("[Razorpay Live Order Failed, Falling Back]", rzpErr.message);
-      }
+      const order = await razorpayInstance.orders.create({
+        amount: amountInSubunits,
+        currency,
+        receipt: receipt || `rcpt_${Date.now()}`
+      });
+      return res.status(200).json({ success: true, sandbox: false, order });
     }
 
-    // Simulated sandbox order for dev & testing without live keys
+    if (process.env.NODE_ENV === "production") {
+      return res.status(503).json({
+        success: false,
+        message: "Online payment gateway is not configured."
+      });
+    }
+
     const mockOrder = {
-      id: "order_mock_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: "order_mock_" + Date.now().toString(36) + crypto.randomBytes(4).toString("hex"),
       entity: "order",
       amount: amountInSubunits,
       amount_paid: 0,
@@ -67,8 +116,15 @@ const createPaymentOrder = async (req, res) => {
       created_at: Math.floor(Date.now() / 1000)
     };
 
+    sandboxPaymentOrders.set(mockOrder.id, {
+      ...mockOrder,
+      verified: false,
+      paymentId: null
+    });
+
     return res.status(200).json({
       success: true,
+      sandbox: true,
       message: "Payment order initialized (sandbox mode)",
       order: mockOrder
     });
@@ -89,14 +145,25 @@ const verifyPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "Payment details missing." });
     }
 
-    if (process.env.RAZORPAY_KEY_SECRET && razorpay_signature) {
-      const hmac = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET);
-      hmac.update(`${razorpay_order_id}|${razorpay_payment_id}`);
-      const generatedSignature = hmac.digest("hex");
-
-      if (generatedSignature !== razorpay_signature) {
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (secret) {
+      if (!razorpay_signature) {
+        return res.status(400).json({ success: false, message: "Payment signature missing." });
+      }
+      if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, secret)) {
         return res.status(400).json({ success: false, message: "Payment signature verification failed." });
       }
+    } else {
+      if (process.env.NODE_ENV === "production") {
+        return res.status(503).json({ success: false, message: "Payment verification secret unavailable." });
+      }
+      const sandboxOrder = sandboxPaymentOrders.get(razorpay_order_id);
+      if (!sandboxOrder) {
+        return res.status(400).json({ success: false, message: "Unknown payment order ID." });
+      }
+      sandboxOrder.verified = true;
+      sandboxOrder.paymentId = razorpay_payment_id;
+      sandboxOrder.status = "paid";
     }
 
     return res.status(200).json({
@@ -113,5 +180,6 @@ const verifyPayment = async (req, res) => {
 module.exports = {
   getPaymentConfig,
   createPaymentOrder,
-  verifyPayment
+  verifyPayment,
+  verifyPaymentEvidence
 };

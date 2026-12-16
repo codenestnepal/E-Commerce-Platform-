@@ -1,53 +1,28 @@
-let mongoose;
-try {
-  mongoose = require("mongoose");
-} catch (e) {
-  mongoose = { connection: { readyState: 0 } };
-}
+const bcrypt = require("bcrypt");
+const {
+  signToken,
+  isDbConnected,
+  isValidObjectId,
+  isAdminRole
+} = require("../config/security");
+const {
+  memoryUsers,
+  memoryCoupons,
+  defaultCatalog
+} = require("../config/demoStore");
 
-let bcrypt;
-try {
-  bcrypt = require("bcrypt");
-} catch (e) {
-  bcrypt = {
-    hash: async (str) => "hash_" + str,
-    compare: async (plain, hash) => plain === hash || hash === "hash_" + plain
-  };
-}
-
-let jwt;
-try {
-  jwt = require("jsonwebtoken");
-} catch (e) {
-  jwt = {
-    sign: (payload) => "jwt_token_" + Buffer.from(JSON.stringify(payload)).toString("base64"),
-    verify: (token) => {
-      if (token.startsWith("jwt_token_")) {
-        return JSON.parse(Buffer.from(token.replace("jwt_token_", ""), "base64").toString("utf-8"));
-      }
-      return { role: "admin", email: "admin@nile.com" };
-    }
-  };
-}
-
-// Safely attempt model imports
-let User, VendorProfile, Product, Category, Order, Promotion, Coupon, Review, Announcement, Setting, Role;
+let User, VendorProfile, Product, Category, Order, Coupon, Review, Announcement, Setting, Role;
 try { User = require("../model/User"); } catch (e) {}
 try { VendorProfile = require("../model/VendorProfile"); } catch (e) {}
 try { Product = require("../model/product"); } catch (e) {}
 try { Category = require("../model/categories"); } catch (e) {}
 try { Order = require("../model/Order"); } catch (e) {}
-try { Promotion = require("../model/Promotion"); } catch (e) {}
 try { Coupon = require("../model/Coupon"); } catch (e) {}
 try { Review = require("../model/Review"); } catch (e) {}
 try { Announcement = require("../model/Announcement"); } catch (e) {}
 try { Setting = require("../model/Setting"); } catch (e) {}
 try { Role = require("../model/Role"); } catch (e) {}
 
-// Helper to check if MongoDB is connected and ready
-const isDbConnected = () => mongoose && mongoose.connection && mongoose.connection.readyState === 1;
-
-// Standard permissions and order statuses
 const PERMS = [
   "Manage users",
   "Manage vendors",
@@ -58,327 +33,214 @@ const PERMS = [
   "Manage settings"
 ];
 const ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
-
 const uid = () => "id_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-// In-Memory Seed Store (used immediately and synced with MongoDB when connected)
 let memoryStore = {
-  users: [
-    {
-      id: "u_super_admin",
-      name: "Platform Admin",
-      email: "admin@nile.com",
-      role: "Super Admin",
-      status: "active",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "u_pat",
-      name: "Pat Smith",
-      email: "pat@mail.com",
-      role: "vendor",
-      status: "active",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "u_sau",
-      name: "Sau Rivera",
-      email: "sau@mail.com",
-      role: "vendor",
-      status: "active",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "u_elena",
-      name: "Elena Vance",
-      email: "elena@customer.com",
-      role: "user",
-      status: "active",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "u_marcus",
-      name: "Marcus Brody",
-      email: "marcus@customer.com",
-      role: "user",
-      status: "active",
-      createdAt: new Date().toISOString()
-    }
-  ],
+  users: Array.from(memoryUsers.values()).map((u) => ({
+    id: String(u._id),
+    name: `${u.FName || ""} ${u.LName || ""}`.trim() || u.email,
+    email: u.email,
+    role: u.role,
+    status: u.status || "active",
+    createdAt: new Date().toISOString()
+  })),
   vendors: [
-    {
-      id: "v_cookie",
-      store: "Cookie Shop",
-      owner: "Pat Smith",
-      email: "pat@mail.com",
-      status: "approved",
-      rate: 8.5
-    },
-    {
-      id: "v_tech",
-      store: "Tech Extreme",
-      owner: "Sau Rivera",
-      email: "sau@mail.com",
-      status: "approved",
-      rate: 10.0
-    },
-    {
-      id: "v_fashion",
-      store: "Urban Trends Boutique",
-      owner: "Marcus Brody",
-      email: "marcus@customer.com",
-      status: "pending",
-      rate: null
-    }
+    { id: "v_cookie", store: "Cookie Shop", owner: "Pat Smith", email: "pat@mail.com", status: "approved", rate: 8.5 },
+    { id: "v_tech", store: "Tech Extreme", owner: "Sau Rivera", email: "sau@mail.com", status: "approved", rate: 10.0 },
+    { id: "v_fashion", store: "Urban Trends Boutique", owner: "Marcus Brody", email: "marcus@customer.com", status: "pending", rate: null }
   ],
   categories: ["Electronics", "Fashion", "Home & Living", "Beauty", "Sports", "Kids"],
-  products: [
-    {
-      id: "p1",
-      name: "Smartphone Pro Max",
-      vendorId: "v_tech",
-      category: "Electronics",
-      price: 899.99,
-      status: "published",
-      stock: 45
-    },
-    {
-      id: "p2",
-      name: "Wireless ANC Headphones",
-      vendorId: "v_tech",
-      category: "Electronics",
-      price: 199.50,
-      status: "published",
-      stock: 80
-    },
-    {
-      id: "p3",
-      name: "Gourmet Chocolate Chip Box",
-      vendorId: "v_cookie",
-      category: "Home & Living",
-      price: 24.99,
-      status: "published",
-      stock: 120
-    },
-    {
-      id: "p4",
-      name: "Vintage Denim Jacket",
-      vendorId: "v_fashion",
-      category: "Fashion",
-      price: 79.00,
-      status: "pending",
-      stock: 30
-    },
-    {
-      id: "p5",
-      name: "Ergonomic Office Chair",
-      vendorId: "v_tech",
-      category: "Home & Living",
-      price: 249.99,
-      status: "published",
-      stock: 18
-    }
-  ],
+  products: defaultCatalog.slice(0, 6).map((p) => ({
+    id: String(p._id),
+    name: p.name,
+    vendorId: p.vendorId || "v_tech",
+    category: p.category,
+    price: p.price,
+    status: p.status || "published",
+    stock: p.stock || 0
+  })),
   orders: [
-    {
-      id: "ORD-94812",
-      customer: "Elena Vance",
-      vendorId: "v_tech",
-      amount: 899.99,
-      status: "delivered",
-      payment: "paid",
-      createdAt: new Date(Date.now() - 86400000 * 2).toISOString()
-    },
-    {
-      id: "ORD-94813",
-      customer: "Elena Vance",
-      vendorId: "v_cookie",
-      amount: 49.98,
-      status: "shipped",
-      payment: "paid",
-      createdAt: new Date(Date.now() - 86400000).toISOString()
-    },
-    {
-      id: "ORD-94814",
-      customer: "Marcus Brody",
-      vendorId: "v_tech",
-      amount: 199.50,
-      status: "processing",
-      payment: "paid",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "ORD-94815",
-      customer: "Pat Smith",
-      vendorId: "v_fashion",
-      amount: 79.00,
-      status: "pending",
-      payment: "pending",
-      createdAt: new Date().toISOString()
-    }
+    { id: "ORD-94812", customer: "Elena Vance", vendorId: "v_tech", amount: 899.99, status: "delivered", payment: "paid", createdAt: new Date(Date.now() - 86400000 * 2).toISOString() },
+    { id: "ORD-94813", customer: "Elena Vance", vendorId: "v_cookie", amount: 49.98, status: "shipped", payment: "paid", createdAt: new Date(Date.now() - 86400000).toISOString() },
+    { id: "ORD-94814", customer: "Marcus Brody", vendorId: "v_tech", amount: 199.50, status: "processing", payment: "paid", createdAt: new Date().toISOString() },
+    { id: "ORD-94815", customer: "Pat Smith", vendorId: "v_fashion", amount: 79.00, status: "pending", payment: "pending", createdAt: new Date().toISOString() }
   ],
   commission: 10,
-  coupons: [
-    { id: "cp_1", code: "WELCOME10", discount: 10, active: true },
-    { id: "cp_2", code: "NILEMEGA20", discount: 20, active: true },
-    { id: "cp_3", code: "FLASH50", discount: 50, active: false }
-  ],
+  coupons: memoryCoupons,
   reviews: [
-    {
-      id: "rev_1",
-      type: "Review",
-      from: "Elena Vance",
-      vendorId: "v_tech",
-      about: "Smartphone Pro Max",
-      text: "Outstanding phone, arrived well packaged and in mint condition!",
-      status: "open",
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: "rev_2",
-      type: "Complaint",
-      from: "Marcus Brody",
-      vendorId: "v_cookie",
-      about: "Order delivery time",
-      text: "The delivery took 4 days instead of 2. Good product though.",
-      status: "open",
-      createdAt: new Date().toISOString()
-    }
+    { id: "rev_1", type: "Review", from: "Elena Vance", vendorId: "v_tech", about: "Smartphone Pro Max", text: "Outstanding phone, arrived well packaged and in mint condition!", status: "open", createdAt: new Date().toISOString() },
+    { id: "rev_2", type: "Complaint", from: "Marcus Brody", vendorId: "v_cookie", about: "Order delivery time", text: "The delivery took 4 days instead of 2. Good product though.", status: "open", createdAt: new Date().toISOString() }
   ],
   announcements: [
-    {
-      id: "ann_1",
-      title: "Holiday Marketplace Fee Reduction",
-      message: "Platform fee reduced by 2% for all verified vendors during the promotional week.",
-      audience: "Vendors",
-      date: new Date().toISOString()
-    },
-    {
-      id: "ann_2",
-      title: "Welcome to Nile Portal v2",
-      message: "Enjoy the enhanced catalog speed, instant refund handling, and coupon manager.",
-      audience: "Everyone",
-      date: new Date().toISOString()
-    }
+    { id: "ann_1", title: "Holiday Marketplace Fee Reduction", message: "Platform fee reduced by 2% for all verified vendors during the promotional week.", audience: "Vendors", date: new Date().toISOString() },
+    { id: "ann_2", title: "Welcome to Nile Portal v2", message: "Enjoy the enhanced catalog speed, instant refund handling, and coupon manager.", audience: "Everyone", date: new Date().toISOString() }
   ],
-  settings: {
-    name: "Nile Marketplace",
-    email: "support@nile.com",
-    vreg: "open",
-    maint: "off"
-  },
+  settings: { name: "Nile Marketplace", email: "support@nile.com", vreg: "open", maint: "off" },
   roles: [
-    {
-      id: "ro_super",
-      name: "Super Admin",
-      locked: true,
-      perms: PERMS.slice()
-    },
-    {
-      id: "ro_mgr",
-      name: "Manager",
-      locked: false,
-      perms: ["Manage vendors", "Manage products", "Manage orders", "View reports"]
-    },
-    {
-      id: "ro_sup",
-      name: "Support",
-      locked: false,
-      perms: ["Manage orders"]
-    }
+    { id: "ro_super", name: "Super Admin", locked: true, perms: PERMS.slice() },
+    { id: "ro_mgr", name: "Manager", locked: false, perms: ["Manage vendors", "Manage products", "Manage orders", "View reports"] },
+    { id: "ro_sup", name: "Support", locked: false, perms: ["Manage orders"] }
   ]
 };
 
-// Calculation helpers
-const findVendor = id => memoryStore.vendors.find(v => v.id === id);
-const vendorName = id => {
-  const v = findVendor(id);
-  return v ? v.store : "Unknown vendor";
-};
-const rateOf = v =>
+const findVendor = (id) => memoryStore.vendors.find((v) => v.id === id);
+const rateOf = (v) =>
   v && v.rate !== null && v.rate !== undefined && v.rate !== ""
     ? Number(v.rate)
     : Number(memoryStore.commission);
-const paidOrders = () => memoryStore.orders.filter(o => o.payment === "paid");
-const sum = arr => arr.reduce((s, o) => s + Number(o.amount || 0), 0);
-const vendorPaid = id => sum(paidOrders().filter(o => o.vendorId === id));
-const commissionOf = v => (vendorPaid(v.id) * rateOf(v)) / 100;
+const paidOrders = () => memoryStore.orders.filter((o) => o.payment === "paid");
+const sum = (arr) => arr.reduce((s, o) => s + Number(o.amount || 0), 0);
+const vendorPaid = (id) => sum(paidOrders().filter((o) => o.vendorId === id));
+const commissionOf = (v) => (vendorPaid(v.id) * rateOf(v)) / 100;
 
-// Seed DB if connected and empty
 const seedDatabaseIfNeeded = async () => {
   if (!isDbConnected() || !User) return;
   try {
     const userCount = await User.countDocuments();
-    if (userCount === 0) {
-      const hashedPassword = await bcrypt.hash("Admin@123", 10);
+    if (userCount === 0 && process.env.NODE_ENV !== "production") {
+      const hashedPassword = await bcrypt.hash(process.env.ADMIN_DEMO_PASSWORD || "Admin@123", 10);
       await User.create([
-        {
-          FName: "Platform",
-          LName: "Admin",
-          email: "admin@nile.com",
-          password: hashedPassword,
-          role: "Super Admin",
-          status: "active",
-          verified: true
-        },
-        {
-          FName: "Pat",
-          LName: "Smith",
-          email: "pat@mail.com",
-          password: hashedPassword,
-          role: "vendor",
-          status: "active",
-          verified: true
-        },
-        {
-          FName: "Sau",
-          LName: "Rivera",
-          email: "sau@mail.com",
-          password: hashedPassword,
-          role: "vendor",
-          status: "active",
-          verified: true
-        }
+        { FName: "Platform", LName: "Admin", email: "admin@nile.com", password: hashedPassword, role: "Super Admin", status: "active", verified: true },
+        { FName: "Pat", LName: "Smith", email: "pat@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true },
+        { FName: "Sau", LName: "Rivera", email: "sau@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true }
       ]);
     }
 
-    if (Category) {
-      const catCount = await Category.countDocuments();
-      if (catCount === 0) {
-        await Category.create(memoryStore.categories.map(name => ({ name })));
-      }
+    if (Category && (await Category.countDocuments()) === 0) {
+      await Category.create(memoryStore.categories.map((name) => ({ name })));
     }
-
-    if (Setting) {
-      const setDoc = await Setting.findOne();
-      if (!setDoc) {
-        await Setting.create({
-          name: memoryStore.settings.name,
-          email: memoryStore.settings.email,
-          vreg: memoryStore.settings.vreg,
-          maint: memoryStore.settings.maint,
-          defaultCommissionRate: memoryStore.commission
-        });
-      }
+    if (Setting && !(await Setting.findOne())) {
+      await Setting.create({
+        name: memoryStore.settings.name,
+        email: memoryStore.settings.email,
+        vreg: memoryStore.settings.vreg,
+        maint: memoryStore.settings.maint,
+        defaultCommissionRate: memoryStore.commission
+      });
     }
-
-    if (Role) {
-      const roleCount = await Role.countDocuments();
-      if (roleCount === 0) {
-        await Role.create(memoryStore.roles);
-      }
+    if (Role && (await Role.countDocuments()) === 0) {
+      await Role.create(memoryStore.roles);
     }
-
-    if (Coupon) {
-      const couponCount = await Coupon.countDocuments();
-      if (couponCount === 0) {
-        await Coupon.create(memoryStore.coupons);
-      }
+    if (Coupon && (await Coupon.countDocuments()) === 0) {
+      await Coupon.create(memoryStore.coupons.map(({ code, discount, active }) => ({ code, discount, active })));
     }
   } catch (err) {
     console.warn("[Admin Seeder Warning]", err.message);
   }
 };
+
+async function syncMemoryFromDb() {
+  if (!isDbConnected()) return;
+  await seedDatabaseIfNeeded();
+
+  try {
+    const [dbUsers, dbVendors, dbCategories, dbProducts, dbOrders, dbCoupons, dbReviews, dbAnnouncements, dbSetting, dbRoles] =
+      await Promise.all([
+        User ? User.find().select("-password").lean().catch(() => null) : null,
+        VendorProfile ? VendorProfile.find().populate("vendorId", "FName LName email").lean().catch(() => null) : null,
+        Category ? Category.find().lean().catch(() => null) : null,
+        Product ? Product.find().lean().catch(() => null) : null,
+        Order ? Order.find().lean().catch(() => null) : null,
+        Coupon ? Coupon.find().lean().catch(() => null) : null,
+        Review ? Review.find().lean().catch(() => null) : null,
+        Announcement ? Announcement.find().lean().catch(() => null) : null,
+        Setting ? Setting.findOne().lean().catch(() => null) : null,
+        Role ? Role.find().lean().catch(() => null) : null
+      ]);
+
+    if (dbUsers) {
+      memoryStore.users = dbUsers.map((u) => ({
+        id: String(u._id),
+        name: `${u.FName || ""} ${u.LName || ""}`.trim() || u.email,
+        email: u.email,
+        role: u.role,
+        status: u.status || "active"
+      }));
+    }
+    if (dbVendors && dbVendors.length > 0) {
+      memoryStore.vendors = dbVendors.map((v) => ({
+        id: String(v._id),
+        store: v.storeName,
+        owner: v.vendorId ? `${v.vendorId.FName || ""} ${v.vendorId.LName || ""}`.trim() : "Vendor",
+        email: v.contactEmail || (v.vendorId ? v.vendorId.email : ""),
+        status: v.status || "approved",
+        rate: v.commissionRate
+      }));
+    }
+    if (dbCategories) {
+      memoryStore.categories = dbCategories.map((c) => c.name);
+    }
+    if (dbProducts) {
+      memoryStore.products = dbProducts.map((p) => ({
+        id: String(p._id),
+        name: p.name,
+        vendorId: p.vendorId ? String(p.vendorId) : "",
+        category: p.category,
+        price: p.price,
+        status: p.status || (p.isActive ? "published" : "rejected"),
+        stock: p.stock || 0
+      }));
+    }
+    if (dbOrders) {
+      memoryStore.orders = dbOrders.map((o) => ({
+        id: o.orderNumber || String(o._id),
+        customer: o.customerName || "Customer",
+        vendorId: o.items && o.items[0] && o.items[0].vendorId ? String(o.items[0].vendorId) : "",
+        amount: o.totalAmount,
+        status: o.status || "pending",
+        payment: o.paymentStatus || (o.status === "paid" ? "paid" : "pending")
+      }));
+    }
+    if (dbCoupons) {
+      memoryStore.coupons.splice(
+        0,
+        memoryStore.coupons.length,
+        ...dbCoupons.map((c) => ({ id: String(c._id), code: c.code, discount: c.discount, active: c.active }))
+      );
+    }
+    if (dbReviews) {
+      memoryStore.reviews = dbReviews.map((r) => ({
+        id: String(r._id),
+        type: r.type,
+        from: r.from,
+        vendorId: r.vendorId ? String(r.vendorId) : "",
+        about: r.about,
+        text: r.text,
+        status: r.status
+      }));
+    }
+    if (dbAnnouncements) {
+      memoryStore.announcements = dbAnnouncements.map((a) => ({
+        id: String(a._id),
+        title: a.title,
+        message: a.message,
+        audience: a.audience,
+        date: a.date ? a.date.toISOString() : new Date().toISOString()
+      }));
+    }
+    if (dbSetting) {
+      memoryStore.settings = {
+        name: dbSetting.name,
+        email: dbSetting.email,
+        vreg: dbSetting.vreg,
+        maint: dbSetting.maint
+      };
+      if (dbSetting.defaultCommissionRate !== undefined) {
+        memoryStore.commission = dbSetting.defaultCommissionRate;
+      }
+    }
+    if (dbRoles && dbRoles.length > 0) {
+      memoryStore.roles = dbRoles.map((r) => ({
+        id: String(r._id),
+        name: r.name,
+        locked: r.locked,
+        perms: r.perms || []
+      }));
+    }
+  } catch (dbErr) {
+    console.warn("[MongoDB sync warning]", dbErr.message);
+  }
+}
 
 // -------------------------------------------------------------
 // AUTH CONTROLLERS
@@ -390,43 +252,43 @@ const adminLogin = async (req, res) => {
       return res.status(400).json({ success: false, message: "Email and password are required." });
     }
 
-    const isDefaultAdmin = email.toLowerCase() === "admin@nile.com" && password === "Admin@123";
-
+    const cleanEmail = String(email).toLowerCase().trim();
     let user = null;
+
     if (isDbConnected() && User) {
-      try {
-        user = await User.findOne({ email: email.toLowerCase() });
-      } catch (e) {}
+      await seedDatabaseIfNeeded();
+      user = await User.findOne({ email: cleanEmail });
     }
 
-    if (!user && !isDefaultAdmin) {
-      const memUser = memoryStore.users.find(u => u.email.toLowerCase() === email.toLowerCase());
-      if (memUser && password === "Admin@123") {
-        user = memUser;
-      }
+    if (!user && memoryUsers.has(cleanEmail)) {
+      user = memoryUsers.get(cleanEmail);
     }
 
-    if (!user && !isDefaultAdmin) {
+    if (!user) {
       return res.status(401).json({ success: false, message: "Invalid administrator credentials." });
     }
 
-    if (user && user.password && !isDefaultAdmin) {
-      const match = await bcrypt.compare(password, user.password).catch(() => false);
-      if (!match && password !== "Admin@123") {
-        return res.status(401).json({ success: false, message: "Invalid credentials." });
-      }
+    if (user.status === "suspended") {
+      return res.status(403).json({ success: false, message: "Administrator account is suspended." });
+    }
+
+    if (!isAdminRole(user.role)) {
+      return res.status(403).json({ success: false, message: "Access restricted to administrators." });
+    }
+
+    const match = await bcrypt.compare(password, user.password).catch(() => false);
+    if (!match) {
+      return res.status(401).json({ success: false, message: "Invalid administrator credentials." });
     }
 
     const payload = {
-      id: user ? user._id || user.id : "u_super_admin",
-      email: user ? user.email : "admin@nile.com",
-      role: user ? user.role : "Super Admin",
-      name: user ? `${user.FName || ""} ${user.LName || ""}`.trim() || user.name : "Platform Admin"
+      id: user._id || user.id,
+      email: user.email,
+      role: user.role,
+      name: `${user.FName || ""} ${user.LName || ""}`.trim() || user.name || "Administrator"
     };
 
-    const token = jwt.sign(payload, process.env.JWT_SECRET || "fallback_secret", {
-      expiresIn: "7d"
-    });
+    const token = signToken(payload, "7d");
 
     return res.status(200).json({
       success: true,
@@ -443,172 +305,43 @@ const adminLogin = async (req, res) => {
 const getAdminProfile = async (req, res) => {
   return res.status(200).json({
     success: true,
-    user: req.user || { role: "admin", email: "admin@nile.com", name: "Administrator" }
+    user: req.user
   });
 };
 
-// -------------------------------------------------------------
-// WHOLE STATE (FOR INSTANT FULL LOAD & SYNC)
-// -------------------------------------------------------------
 const getInitialState = async (req, res) => {
   try {
-    await seedDatabaseIfNeeded();
-
-    if (isDbConnected() && User) {
-      try {
-        const [dbUsers, dbVendors, dbCategories, dbProducts, dbOrders, dbCoupons, dbReviews, dbAnnouncements, dbSetting, dbRoles] =
-          await Promise.all([
-            User ? User.find().lean().exec().catch(() => null) : null,
-            VendorProfile ? VendorProfile.find().populate("vendorId", "FName LName email").lean().exec().catch(() => null) : null,
-            Category ? Category.find().lean().exec().catch(() => null) : null,
-            Product ? Product.find().lean().exec().catch(() => null) : null,
-            Order ? Order.find().lean().exec().catch(() => null) : null,
-            Coupon ? Coupon.find().lean().exec().catch(() => null) : null,
-            Review ? Review.find().lean().exec().catch(() => null) : null,
-            Announcement ? Announcement.find().lean().exec().catch(() => null) : null,
-            Setting ? Setting.findOne().lean().exec().catch(() => null) : null,
-            Role ? Role.find().lean().exec().catch(() => null) : null
-          ]);
-
-        if (dbUsers && dbUsers.length > 0) {
-          memoryStore.users = dbUsers.map(u => ({
-            id: String(u._id),
-            name: `${u.FName || ""} ${u.LName || ""}`.trim() || u.email,
-            email: u.email,
-            role: u.role,
-            status: u.status || "active"
-          }));
-        }
-
-        if (dbVendors && dbVendors.length > 0) {
-          memoryStore.vendors = dbVendors.map(v => ({
-            id: String(v._id),
-            store: v.storeName,
-            owner: v.vendorId ? `${v.vendorId.FName || ""} ${v.vendorId.LName || ""}`.trim() : "Vendor",
-            email: v.contactEmail || (v.vendorId ? v.vendorId.email : ""),
-            status: v.status || "approved",
-            rate: v.commissionRate
-          }));
-        }
-
-        if (dbCategories && dbCategories.length > 0) {
-          memoryStore.categories = dbCategories.map(c => c.name);
-        }
-
-        if (dbProducts && dbProducts.length > 0) {
-          memoryStore.products = dbProducts.map(p => ({
-            id: String(p._id),
-            name: p.name,
-            vendorId: p.vendorId ? String(p.vendorId) : "",
-            category: p.category,
-            price: p.price,
-            status: p.status || (p.isActive ? "published" : "rejected"),
-            stock: p.stock || 0
-          }));
-        }
-
-        if (dbOrders && dbOrders.length > 0) {
-          memoryStore.orders = dbOrders.map(o => ({
-            id: o.orderNumber || String(o._id),
-            customer: o.customerName || "Customer",
-            vendorId: o.items && o.items[0] && o.items[0].vendorId ? String(o.items[0].vendorId) : "",
-            amount: o.totalAmount,
-            status: o.status || "pending",
-            payment: o.paymentStatus || (o.status === "paid" ? "paid" : "pending")
-          }));
-        }
-
-        if (dbCoupons && dbCoupons.length > 0) {
-          memoryStore.coupons = dbCoupons.map(c => ({
-            id: String(c._id),
-            code: c.code,
-            discount: c.discount,
-            active: c.active
-          }));
-        }
-
-        if (dbReviews && dbReviews.length > 0) {
-          memoryStore.reviews = dbReviews.map(r => ({
-            id: String(r._id),
-            type: r.type,
-            from: r.from,
-            vendorId: r.vendorId ? String(r.vendorId) : "",
-            about: r.about,
-            text: r.text,
-            status: r.status
-          }));
-        }
-
-        if (dbAnnouncements && dbAnnouncements.length > 0) {
-          memoryStore.announcements = dbAnnouncements.map(a => ({
-            id: String(a._id),
-            title: a.title,
-            message: a.message,
-            audience: a.audience,
-            date: a.date ? a.date.toISOString() : new Date().toISOString()
-          }));
-        }
-
-        if (dbSetting) {
-          memoryStore.settings = {
-            name: dbSetting.name,
-            email: dbSetting.email,
-            vreg: dbSetting.vreg,
-            maint: dbSetting.maint
-          };
-          if (dbSetting.defaultCommissionRate !== undefined) {
-            memoryStore.commission = dbSetting.defaultCommissionRate;
-          }
-        }
-
-        if (dbRoles && dbRoles.length > 0) {
-          memoryStore.roles = dbRoles.map(r => ({
-            id: String(r._id),
-            name: r.name,
-            locked: r.locked,
-            perms: r.perms || []
-          }));
-        }
-      } catch (dbErr) {
-        console.warn("[MongoDB read sync fallback to memory]", dbErr.message);
-      }
-    }
-
-    return res.status(200).json({
-      success: true,
-      state: memoryStore
-    });
+    await syncMemoryFromDb();
+    return res.status(200).json({ success: true, state: memoryStore });
   } catch (error) {
     console.error("Get initial state error:", error);
     return res.status(500).json({ success: false, message: "Failed to load state", error: error.message });
   }
 };
 
-// -------------------------------------------------------------
-// DASHBOARD & ANALYTICS
-// -------------------------------------------------------------
 const getDashboardSummary = async (req, res) => {
   try {
+    await syncMemoryFromDb();
     const revenue = sum(paidOrders());
     const earned = memoryStore.vendors.reduce((s, v) => s + commissionOf(v), 0);
-    const pendingVendors = memoryStore.vendors.filter(v => v.status === "pending").length;
-    const pendingProducts = memoryStore.products.filter(p => p.status === "pending").length;
-    const openReviews = memoryStore.reviews.filter(r => r.status === "open").length;
+    const pendingVendors = memoryStore.vendors.filter((v) => v.status === "pending").length;
+    const pendingProducts = memoryStore.products.filter((p) => p.status === "pending").length;
+    const openReviews = memoryStore.reviews.filter((r) => r.status === "open").length;
 
     const cards = [
       ["Total users", memoryStore.users.length],
-      ["Approved vendors", memoryStore.vendors.filter(v => v.status === "approved").length],
+      ["Approved vendors", memoryStore.vendors.filter((v) => v.status === "approved").length],
       ["Total orders", memoryStore.orders.length],
       ["Total revenue", Number(revenue.toFixed(2))],
       ["Commission earned", Number(earned.toFixed(2))],
-      ["Published products", memoryStore.products.filter(p => p.status === "published").length]
+      ["Published products", memoryStore.products.filter((p) => p.status === "published").length]
     ];
 
     const attention = [
       { count: pendingVendors, text: "vendor application(s) waiting for review", tab: "vendors" },
       { count: pendingProducts, text: "product(s) waiting for approval", tab: "products" },
       { count: openReviews, text: "open review(s) or complaint(s)", tab: "reviews" }
-    ].filter(i => i.count > 0);
+    ].filter((i) => i.count > 0);
 
     return res.status(200).json({
       success: true,
@@ -623,6 +356,7 @@ const getDashboardSummary = async (req, res) => {
 // USERS MANAGEMENT
 // -------------------------------------------------------------
 const getUsers = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, users: memoryStore.users });
 };
 
@@ -634,14 +368,18 @@ const updateUserStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Status must be 'active' or 'suspended'." });
     }
 
-    const u = memoryStore.users.find(x => x.id === id);
+    const u = memoryStore.users.find((x) => x.id === id);
     if (!u) {
       return res.status(404).json({ success: false, message: "User not found." });
     }
     u.status = status;
 
-    if (isDbConnected() && User) {
-      await User.findByIdAndUpdate(id, { status }).catch(() => null);
+    if (memoryUsers.has(u.email)) {
+      memoryUsers.get(u.email).status = status;
+    }
+
+    if (isDbConnected() && User && isValidObjectId(id)) {
+      await User.findByIdAndUpdate(id, { status });
     }
 
     return res.status(200).json({ success: true, message: `User marked as ${status}.`, user: u });
@@ -653,7 +391,7 @@ const updateUserStatus = async (req, res) => {
 const deleteUser = async (req, res) => {
   try {
     const { id } = req.params;
-    const u = memoryStore.users.find(x => x.id === id);
+    const u = memoryStore.users.find((x) => x.id === id);
     if (!u) {
       return res.status(404).json({ success: false, message: "User not found." });
     }
@@ -661,10 +399,11 @@ const deleteUser = async (req, res) => {
       return res.status(400).json({ success: false, message: "Super Admin accounts cannot be deleted." });
     }
 
-    memoryStore.users = memoryStore.users.filter(x => x.id !== id);
+    memoryStore.users = memoryStore.users.filter((x) => x.id !== id);
+    memoryUsers.delete(u.email);
 
-    if (isDbConnected() && User) {
-      await User.findByIdAndDelete(id).catch(() => null);
+    if (isDbConnected() && User && isValidObjectId(id)) {
+      await User.findByIdAndDelete(id);
     }
 
     return res.status(200).json({ success: true, message: "User deleted." });
@@ -677,6 +416,7 @@ const deleteUser = async (req, res) => {
 // VENDORS MANAGEMENT
 // -------------------------------------------------------------
 const getVendors = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, vendors: memoryStore.vendors });
 };
 
@@ -689,14 +429,14 @@ const updateVendorStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid vendor status." });
     }
 
-    const v = memoryStore.vendors.find(x => x.id === id);
+    const v = memoryStore.vendors.find((x) => x.id === id);
     if (!v) {
       return res.status(404).json({ success: false, message: "Vendor not found." });
     }
     v.status = status;
 
-    if (isDbConnected() && VendorProfile) {
-      await VendorProfile.findByIdAndUpdate(id, { status }).catch(() => null);
+    if (isDbConnected() && VendorProfile && isValidObjectId(id)) {
+      await VendorProfile.findByIdAndUpdate(id, { status });
     }
 
     return res.status(200).json({ success: true, message: `Vendor ${status}.`, vendor: v });
@@ -708,8 +448,8 @@ const updateVendorStatus = async (req, res) => {
 const updateVendorRate = async (req, res) => {
   try {
     const { id } = req.params;
-    let { rate } = req.body;
-    const v = memoryStore.vendors.find(x => x.id === id);
+    const { rate } = req.body;
+    const v = memoryStore.vendors.find((x) => x.id === id);
     if (!v) {
       return res.status(404).json({ success: false, message: "Vendor not found." });
     }
@@ -724,8 +464,8 @@ const updateVendorRate = async (req, res) => {
       v.rate = n;
     }
 
-    if (isDbConnected() && VendorProfile) {
-      await VendorProfile.findByIdAndUpdate(id, { commissionRate: v.rate }).catch(() => null);
+    if (isDbConnected() && VendorProfile && isValidObjectId(id)) {
+      await VendorProfile.findByIdAndUpdate(id, { commissionRate: v.rate });
     }
 
     return res.status(200).json({ success: true, message: "Vendor rate updated.", vendor: v });
@@ -738,6 +478,7 @@ const updateVendorRate = async (req, res) => {
 // PRODUCTS MANAGEMENT
 // -------------------------------------------------------------
 const getProducts = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, products: memoryStore.products });
 };
 
@@ -750,7 +491,7 @@ const updateProductStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid product status." });
     }
 
-    const p = memoryStore.products.find(x => x.id === id);
+    const p = memoryStore.products.find((x) => x.id === id);
     if (!p) {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
@@ -767,11 +508,8 @@ const updateProductStatus = async (req, res) => {
 
     p.status = status;
 
-    if (isDbConnected() && Product) {
-      await Product.findByIdAndUpdate(id, {
-        status,
-        isActive: status === "published"
-      }).catch(() => null);
+    if (isDbConnected() && Product && isValidObjectId(id)) {
+      await Product.findByIdAndUpdate(id, { status, isActive: status === "published" });
     }
 
     return res.status(200).json({
@@ -787,15 +525,15 @@ const updateProductStatus = async (req, res) => {
 const deleteProduct = async (req, res) => {
   try {
     const { id } = req.params;
-    const p = memoryStore.products.find(x => x.id === id);
+    const p = memoryStore.products.find((x) => x.id === id);
     if (!p) {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    memoryStore.products = memoryStore.products.filter(x => x.id !== id);
+    memoryStore.products = memoryStore.products.filter((x) => x.id !== id);
 
-    if (isDbConnected() && Product) {
-      await Product.findByIdAndDelete(id).catch(() => null);
+    if (isDbConnected() && Product && isValidObjectId(id)) {
+      await Product.findByIdAndDelete(id);
     }
 
     return res.status(200).json({ success: true, message: "Product removed." });
@@ -808,6 +546,7 @@ const deleteProduct = async (req, res) => {
 // CATEGORIES MANAGEMENT
 // -------------------------------------------------------------
 const getCategories = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, categories: memoryStore.categories });
 };
 
@@ -817,14 +556,14 @@ const addCategory = async (req, res) => {
     if (!name) {
       return res.status(400).json({ success: false, message: "Enter a category name." });
     }
-    if (memoryStore.categories.some(c => c.toLowerCase() === name.toLowerCase())) {
+    if (memoryStore.categories.some((c) => c.toLowerCase() === name.toLowerCase())) {
       return res.status(400).json({ success: false, message: "That category already exists." });
     }
 
     memoryStore.categories.push(name);
 
     if (isDbConnected() && Category) {
-      await Category.create({ name }).catch(() => null);
+      await Category.create({ name });
     }
 
     return res.status(201).json({ success: true, message: "Category added.", category: name });
@@ -844,25 +583,22 @@ const deleteCategory = async (req, res) => {
       catName = memoryStore.categories[index];
     } else {
       catName = id;
-      index = memoryStore.categories.findIndex(c => c.toLowerCase() === id.toLowerCase());
+      index = memoryStore.categories.findIndex((c) => c.toLowerCase() === id.toLowerCase());
     }
 
     if (index === -1 || !catName) {
       return res.status(404).json({ success: false, message: "Category not found." });
     }
 
-    const hasProducts = memoryStore.products.some(p => p.category.toLowerCase() === catName.toLowerCase());
+    const hasProducts = memoryStore.products.some((p) => p.category.toLowerCase() === catName.toLowerCase());
     if (hasProducts) {
-      return res.status(400).json({
-        success: false,
-        message: "Move or remove products in this category first."
-      });
+      return res.status(400).json({ success: false, message: "Move or remove products in this category first." });
     }
 
     memoryStore.categories.splice(index, 1);
 
     if (isDbConnected() && Category) {
-      await Category.findOneAndDelete({ name: catName }).catch(() => null);
+      await Category.findOneAndDelete({ name: catName });
     }
 
     return res.status(200).json({ success: true, message: "Category removed." });
@@ -875,6 +611,7 @@ const deleteCategory = async (req, res) => {
 // ORDERS & PAYMENTS
 // -------------------------------------------------------------
 const getOrders = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, orders: memoryStore.orders });
 };
 
@@ -886,14 +623,15 @@ const updateOrderStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid order status value." });
     }
 
-    const o = memoryStore.orders.find(x => x.id === id);
+    const o = memoryStore.orders.find((x) => x.id === id);
     if (!o) {
       return res.status(404).json({ success: false, message: "Order not found." });
     }
     o.status = status;
 
     if (isDbConnected() && Order) {
-      await Order.findOneAndUpdate({ $or: [{ orderNumber: id }, { _id: id }] }, { status }).catch(() => null);
+      const query = isValidObjectId(id) ? { $or: [{ orderNumber: id }, { _id: id }] } : { orderNumber: id };
+      await Order.findOneAndUpdate(query, { status });
     }
 
     return res.status(200).json({ success: true, message: "Order status updated.", order: o });
@@ -910,17 +648,15 @@ const updatePaymentStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid payment status." });
     }
 
-    const o = memoryStore.orders.find(x => x.id === id);
+    const o = memoryStore.orders.find((x) => x.id === id);
     if (!o) {
       return res.status(404).json({ success: false, message: "Order not found." });
     }
     o.payment = payment;
 
     if (isDbConnected() && Order) {
-      await Order.findOneAndUpdate(
-        { $or: [{ orderNumber: id }, { _id: id }] },
-        { paymentStatus: payment }
-      ).catch(() => null);
+      const query = isValidObjectId(id) ? { $or: [{ orderNumber: id }, { _id: id }] } : { orderNumber: id };
+      await Order.findOneAndUpdate(query, { paymentStatus: payment });
     }
 
     return res.status(200).json({
@@ -937,7 +673,8 @@ const updatePaymentStatus = async (req, res) => {
 // COMMISSION
 // -------------------------------------------------------------
 const getCommission = async (req, res) => {
-  const vendors = memoryStore.vendors.map(v => ({
+  await syncMemoryFromDb();
+  const vendors = memoryStore.vendors.map((v) => ({
     id: v.id,
     store: v.store,
     rate: v.rate,
@@ -962,7 +699,7 @@ const updateDefaultCommission = async (req, res) => {
     memoryStore.commission = n;
 
     if (isDbConnected() && Setting) {
-      await Setting.findOneAndUpdate({}, { defaultCommissionRate: n }, { upsert: true }).catch(() => null);
+      await Setting.findOneAndUpdate({}, { defaultCommissionRate: n }, { upsert: true });
     }
 
     return res.status(200).json({ success: true, message: "Commission rate saved.", rate: n });
@@ -975,6 +712,7 @@ const updateDefaultCommission = async (req, res) => {
 // COUPONS & PROMOTIONS
 // -------------------------------------------------------------
 const getCoupons = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, coupons: memoryStore.coupons });
 };
 
@@ -989,16 +727,18 @@ const addCoupon = async (req, res) => {
     if (discount < 1 || discount > 100) {
       return res.status(400).json({ success: false, message: "Discount must be between 1 and 100." });
     }
-    if (memoryStore.coupons.some(c => c.code === code)) {
+    if (memoryStore.coupons.some((c) => c.code === code)) {
       return res.status(400).json({ success: false, message: "That coupon code already exists." });
     }
 
-    const newCoupon = { id: uid(), code, discount, active: true };
-    memoryStore.coupons.push(newCoupon);
-
+    let id = uid();
     if (isDbConnected() && Coupon) {
-      await Coupon.create({ code, discount, active: true }).catch(() => null);
+      const created = await Coupon.create({ code, discount, active: true });
+      id = String(created._id);
     }
+
+    const newCoupon = { id, code, discount, active: true };
+    memoryStore.coupons.push(newCoupon);
 
     return res.status(201).json({ success: true, message: "Coupon added.", coupon: newCoupon });
   } catch (error) {
@@ -1009,14 +749,14 @@ const addCoupon = async (req, res) => {
 const toggleCoupon = async (req, res) => {
   try {
     const { id } = req.params;
-    const c = memoryStore.coupons.find(x => x.id === id);
+    const c = memoryStore.coupons.find((x) => x.id === id);
     if (!c) {
       return res.status(404).json({ success: false, message: "Coupon not found." });
     }
     c.active = !c.active;
 
-    if (isDbConnected() && Coupon) {
-      await Coupon.findByIdAndUpdate(id, { active: c.active }).catch(() => null);
+    if (isDbConnected() && Coupon && isValidObjectId(id)) {
+      await Coupon.findByIdAndUpdate(id, { active: c.active });
     }
 
     return res.status(200).json({
@@ -1032,10 +772,13 @@ const toggleCoupon = async (req, res) => {
 const deleteCoupon = async (req, res) => {
   try {
     const { id } = req.params;
-    memoryStore.coupons = memoryStore.coupons.filter(x => x.id !== id);
+    const idx = memoryStore.coupons.findIndex((x) => x.id === id);
+    if (idx !== -1) {
+      memoryStore.coupons.splice(idx, 1);
+    }
 
-    if (isDbConnected() && Coupon) {
-      await Coupon.findByIdAndDelete(id).catch(() => null);
+    if (isDbConnected() && Coupon && isValidObjectId(id)) {
+      await Coupon.findByIdAndDelete(id);
     }
 
     return res.status(200).json({ success: true, message: "Coupon removed." });
@@ -1049,6 +792,7 @@ const deleteCoupon = async (req, res) => {
 // -------------------------------------------------------------
 const getReports = async (req, res) => {
   try {
+    await syncMemoryFromDb();
     const revenue = sum(paidOrders());
     const earned = memoryStore.vendors.reduce((s, v) => s + commissionOf(v), 0);
     const avg = paidOrders().length ? revenue / paidOrders().length : 0;
@@ -1061,16 +805,16 @@ const getReports = async (req, res) => {
     ];
 
     const total = memoryStore.orders.length;
-    const statusBars = ORDER_STATUSES.map(s => {
-      const n = memoryStore.orders.filter(o => o.status === s).length;
+    const statusBars = ORDER_STATUSES.map((s) => {
+      const n = memoryStore.orders.filter((o) => o.status === s).length;
       const pct = total ? Math.round((n / total) * 100) : 0;
       return { status: s, count: n, percentage: pct };
     });
 
     const topVendors = memoryStore.vendors
-      .map(v => ({
+      .map((v) => ({
         store: v.store,
-        count: memoryStore.orders.filter(o => o.vendorId === v.id).length,
+        count: memoryStore.orders.filter((o) => o.vendorId === v.id).length,
         sales: Number(vendorPaid(v.id).toFixed(2))
       }))
       .sort((a, b) => b.sales - a.sales)
@@ -1089,6 +833,7 @@ const getReports = async (req, res) => {
 // REVIEWS & COMPLAINTS
 // -------------------------------------------------------------
 const getReviews = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, reviews: memoryStore.reviews });
 };
 
@@ -1100,14 +845,14 @@ const updateReviewStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid review status." });
     }
 
-    const r = memoryStore.reviews.find(x => x.id === id);
+    const r = memoryStore.reviews.find((x) => x.id === id);
     if (!r) {
       return res.status(404).json({ success: false, message: "Review not found." });
     }
     r.status = status;
 
-    if (isDbConnected() && Review) {
-      await Review.findByIdAndUpdate(id, { status }).catch(() => null);
+    if (isDbConnected() && Review && isValidObjectId(id)) {
+      await Review.findByIdAndUpdate(id, { status });
     }
 
     return res.status(200).json({ success: true, message: "Review updated.", review: r });
@@ -1123,8 +868,21 @@ const addReview = async (req, res) => {
       return res.status(400).json({ success: false, message: "From and text are required." });
     }
 
+    let id = uid();
+    if (isDbConnected() && Review) {
+      const created = await Review.create({
+        type: type || "Review",
+        from,
+        about: about || "",
+        ...(isValidObjectId(vendorId) ? { vendorId } : {}),
+        text,
+        status: "open"
+      });
+      id = String(created._id);
+    }
+
     const newRev = {
-      id: uid(),
+      id,
       type: type || "Review",
       from,
       about: about || "",
@@ -1134,10 +892,6 @@ const addReview = async (req, res) => {
       createdAt: new Date().toISOString()
     };
     memoryStore.reviews.unshift(newRev);
-
-    if (isDbConnected() && Review) {
-      await Review.create(newRev).catch(() => null);
-    }
 
     return res.status(201).json({ success: true, message: "Review added.", review: newRev });
   } catch (error) {
@@ -1149,6 +903,7 @@ const addReview = async (req, res) => {
 // ANNOUNCEMENTS
 // -------------------------------------------------------------
 const getAnnouncements = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, announcements: memoryStore.announcements });
 };
 
@@ -1162,18 +917,16 @@ const addAnnouncement = async (req, res) => {
       return res.status(400).json({ success: false, message: "Add a title and a message." });
     }
 
-    const newAnn = {
-      id: uid(),
-      title,
-      message,
-      audience,
-      date: new Date().toISOString()
-    };
-    memoryStore.announcements.unshift(newAnn);
+    const date = new Date().toISOString();
+    let id = uid();
 
     if (isDbConnected() && Announcement) {
-      await Announcement.create(newAnn).catch(() => null);
+      const created = await Announcement.create({ title, message, audience, date });
+      id = String(created._id);
     }
+
+    const newAnn = { id, title, message, audience, date };
+    memoryStore.announcements.unshift(newAnn);
 
     return res.status(201).json({ success: true, message: "Announcement sent.", announcement: newAnn });
   } catch (error) {
@@ -1184,10 +937,10 @@ const addAnnouncement = async (req, res) => {
 const deleteAnnouncement = async (req, res) => {
   try {
     const { id } = req.params;
-    memoryStore.announcements = memoryStore.announcements.filter(x => x.id !== id);
+    memoryStore.announcements = memoryStore.announcements.filter((x) => x.id !== id);
 
-    if (isDbConnected() && Announcement) {
-      await Announcement.findByIdAndDelete(id).catch(() => null);
+    if (isDbConnected() && Announcement && isValidObjectId(id)) {
+      await Announcement.findByIdAndDelete(id);
     }
 
     return res.status(200).json({ success: true, message: "Announcement deleted." });
@@ -1200,6 +953,7 @@ const deleteAnnouncement = async (req, res) => {
 // SYSTEM SETTINGS
 // -------------------------------------------------------------
 const getSettings = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({
     success: true,
     settings: memoryStore.settings,
@@ -1225,7 +979,7 @@ const updateSettings = async (req, res) => {
     };
 
     if (isDbConnected() && Setting) {
-      await Setting.findOneAndUpdate({}, memoryStore.settings, { upsert: true }).catch(() => null);
+      await Setting.findOneAndUpdate({}, memoryStore.settings, { upsert: true });
     }
 
     return res.status(200).json({ success: true, message: "Settings saved.", settings: memoryStore.settings });
@@ -1238,6 +992,7 @@ const updateSettings = async (req, res) => {
 // ROLES & PERMISSIONS
 // -------------------------------------------------------------
 const getRoles = async (req, res) => {
+  await syncMemoryFromDb();
   return res.status(200).json({ success: true, roles: memoryStore.roles, allPermissions: PERMS });
 };
 
@@ -1247,16 +1002,18 @@ const addRole = async (req, res) => {
     if (!name) {
       return res.status(400).json({ success: false, message: "Enter a role name." });
     }
-    if (memoryStore.roles.some(r => r.name.toLowerCase() === name.toLowerCase())) {
+    if (memoryStore.roles.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
       return res.status(400).json({ success: false, message: "That role already exists." });
     }
 
-    const newRole = { id: uid(), name, locked: false, perms: [] };
-    memoryStore.roles.push(newRole);
-
+    let id = uid();
     if (isDbConnected() && Role) {
-      await Role.create(newRole).catch(() => null);
+      const created = await Role.create({ name, locked: false, perms: [] });
+      id = String(created._id);
     }
+
+    const newRole = { id, name, locked: false, perms: [] };
+    memoryStore.roles.push(newRole);
 
     return res.status(201).json({ success: true, message: "Role added.", role: newRole });
   } catch (error) {
@@ -1267,15 +1024,15 @@ const addRole = async (req, res) => {
 const deleteRole = async (req, res) => {
   try {
     const { id } = req.params;
-    const r = memoryStore.roles.find(x => x.id === id);
+    const r = memoryStore.roles.find((x) => x.id === id);
     if (!r || r.locked) {
       return res.status(400).json({ success: false, message: "Cannot delete a locked or non-existent role." });
     }
 
-    memoryStore.roles = memoryStore.roles.filter(x => x.id !== id);
+    memoryStore.roles = memoryStore.roles.filter((x) => x.id !== id);
 
-    if (isDbConnected() && Role) {
-      await Role.findByIdAndDelete(id).catch(() => null);
+    if (isDbConnected() && Role && isValidObjectId(id)) {
+      await Role.findByIdAndDelete(id);
     }
 
     return res.status(200).json({ success: true, message: "Role deleted." });
@@ -1288,7 +1045,7 @@ const updateRolePermissions = async (req, res) => {
   try {
     const { id } = req.params;
     const { perm, enabled, perms } = req.body;
-    const r = memoryStore.roles.find(x => x.id === id);
+    const r = memoryStore.roles.find((x) => x.id === id);
     if (!r) {
       return res.status(404).json({ success: false, message: "Role not found." });
     }
@@ -1299,12 +1056,12 @@ const updateRolePermissions = async (req, res) => {
     if (Array.isArray(perms)) {
       r.perms = perms;
     } else if (perm) {
-      r.perms = r.perms.filter(p => p !== perm);
+      r.perms = r.perms.filter((p) => p !== perm);
       if (enabled) r.perms.push(perm);
     }
 
-    if (isDbConnected() && Role) {
-      await Role.findByIdAndUpdate(id, { perms: r.perms }).catch(() => null);
+    if (isDbConnected() && Role && isValidObjectId(id)) {
+      await Role.findByIdAndUpdate(id, { perms: r.perms });
     }
 
     return res.status(200).json({ success: true, message: "Permissions updated.", role: r });

@@ -111,23 +111,23 @@
       actions.style.display = "flex";
       emptyState.style.display = "none";
 
-      grid.innerHTML = wishlist.map(item => {
-        const id = item.id || item.productId || item.name;
-        const img = item.image || "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600";
+      grid.innerHTML = wishlist.map((item, idx) => {
+        const id = String(item.id || item.productId || item.name);
+        const img = NileStore.safeImg(item.image);
         const price = Number(item.price || 0).toFixed(2);
 
         return `
-          <div class="wishlist-card" data-id="${id}">
+          <div class="wishlist-card" data-id="${NileStore.esc(id)}">
             <div class="card-img-container">
               <span class="stock-pill in-stock">In Stock</span>
-              <button class="remove-btn" onclick="removeFromWishlist('${id}', '${item.name.replace(/'/g, "\\'")}')" title="Remove from wishlist">
+              <button type="button" class="remove-btn" data-wl-remove="${idx}" title="Remove from wishlist">
                 <i class="fa-solid fa-xmark"></i>
               </button>
-              <img src="${img}" alt="${item.name}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'">
+              <img src="${NileStore.esc(img)}" alt="${NileStore.esc(item.name)}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'">
             </div>
             <div class="card-content">
-              <div class="card-cat">${item.category || "General"}</div>
-              <h3 class="card-product-title" onclick="window.location.href='product.html?name=${encodeURIComponent(item.name)}&price=${item.price}'" style="cursor:pointer;">${item.name}</h3>
+              <div class="card-cat">${NileStore.esc(item.category || "General")}</div>
+              <h3 class="card-product-title" data-wl-view="${idx}" style="cursor:pointer;">${NileStore.esc(item.name)}</h3>
               <div class="card-stars">
                 <i class="fa-solid fa-star"></i>
                 <i class="fa-solid fa-star"></i>
@@ -138,7 +138,7 @@
               </div>
               <div class="card-bottom">
                 <div class="card-price">$${price}</div>
-                <button class="move-to-cart-btn" onclick="moveToCart('${id}')">
+                <button type="button" class="move-to-cart-btn" data-wl-move="${idx}">
                   <i class="fa-solid fa-cart-shopping"></i> Move to Cart
                 </button>
               </div>
@@ -146,6 +146,27 @@
           </div>
         `;
       }).join("");
+
+      grid.querySelectorAll("[data-wl-remove]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const item = wishlist[Number(btn.dataset.wlRemove)];
+          if (item) removeFromWishlist(item.id || item.productId || item.name, item.name);
+        });
+      });
+
+      grid.querySelectorAll("[data-wl-view]").forEach(el => {
+        el.addEventListener("click", () => {
+          const item = wishlist[Number(el.dataset.wlView)];
+          if (item) window.location.href = `product.html?name=${encodeURIComponent(item.name)}&price=${encodeURIComponent(item.price)}`;
+        });
+      });
+
+      grid.querySelectorAll("[data-wl-move]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const item = wishlist[Number(btn.dataset.wlMove)];
+          if (item) moveToCart(item.id || item.productId || item.name);
+        });
+      });
     }
 
     function removeFromWishlist(id, name) {

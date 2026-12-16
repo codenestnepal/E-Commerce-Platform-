@@ -19,8 +19,13 @@ const categorySearchRoutes = require("./routes/categorySearchRoutes");
 const vendorRoutes = require("./routes/vendorRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
+const couponRoutes = require("./routes/couponRoutes");
 
 dotenv.config();
+
+// Fail fast on missing JWT_SECRET in production
+const { getJwtSecret } = require("./config/security");
+getJwtSecret();
 
 // Attempt Main MongoDB Connection
 connectDB();
@@ -30,7 +35,7 @@ const app = express();
 
 // Middlewares
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "6mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // Serve Frontend Static Assets
@@ -68,6 +73,7 @@ app.use("/api/v1/orders", orderRoutes);
 app.use("/api/v1/payment", paymentRoutes);
 app.use("/api/v1/cart", cartRoutes);
 app.use("/api/v1/wishlist", wishlistRoutes);
+app.use("/api/v1/coupons", couponRoutes);
 app.use("/contact", contactRoutes);
 app.use("/api/v1/newsletter", newsletterRoutes);
 app.use("/api/v1/categories", categoryRoutes);

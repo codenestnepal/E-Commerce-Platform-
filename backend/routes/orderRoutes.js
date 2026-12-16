@@ -10,7 +10,7 @@ const { ensureAuthenticated, optionalAuth } = require("../middleware/auth");
 
 router.post("/", optionalAuth, createOrder);
 router.get("/my-orders", ensureAuthenticated, getMyOrders);
-router.get("/:id", optionalAuth, getOrderById);
-router.put("/:id/cancel", optionalAuth, cancelOrder);
+router.get("/:id", ensureAuthenticated, getOrderById);
+router.put("/:id/cancel", ensureAuthenticated, cancelOrder);
 
 module.exports = router;

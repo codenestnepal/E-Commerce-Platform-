@@ -3,9 +3,14 @@ const router = express.Router();
 const adminController = require("../controllers/adminController");
 const adminAuth = require("../middleware/adminAuth");
 
-// Authentication & Profile
+// Public Admin Login
 router.post("/login", adminController.adminLogin);
-router.get("/me", adminAuth, adminController.getAdminProfile);
+
+// Protect all subsequent admin routes
+router.use(adminAuth);
+
+// Profile
+router.get("/me", adminController.getAdminProfile);
 
 // State Synchronization & Dashboard
 router.get("/state", adminController.getInitialState);
