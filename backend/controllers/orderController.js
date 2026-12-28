@@ -5,7 +5,7 @@ const {
   isAdminRole,
   escapeRegex
 } = require("../config/security");
-const { defaultCatalog, memoryCoupons, memoryOrders } = require("../config/demoStore");
+const { defaultCatalog } = require("../config/demoStore");
 const { verifyPaymentEvidence } = require("./paymentController");
 
 let Order, Product, Coupon;
@@ -15,6 +15,10 @@ try { Coupon = require("../model/Coupon"); } catch (e) {}
 
 const generateOrderNumber = () => "ORD-" + crypto.randomInt(100000, 1000000);
 
+/**
+ * Resolve a cart item into an authoritative product record from MongoDB.
+ * Returns null if the product cannot be found or is unavailable.
+ */
 async function resolveCatalogProduct(item) {
   const id = item && (item.productId || item.id);
   const name = item && item.name ? String(item.name).trim() : "";
@@ -39,31 +43,20 @@ async function resolveCatalogProduct(item) {
         vendorName: prod.vendorName || "Nile Store",
         name: prod.name,
         price: Number(prod.price),
-        stock: Number(prod.stock || 0)
+        stock: Number(prod.stock || 0),
+        lowStockThreshold: prod.lowStockThreshold || 5
       };
     }
   }
 
-  const mem = defaultCatalog.find(
-    (p) =>
-      (id && (p._id === String(id) || p.id === String(id))) ||
-      (name && p.name.toLowerCase() === name.toLowerCase())
-  );
-  if (mem) {
-    return {
-      fromDb: false,
-      productId: undefined,
-      vendorId: undefined,
-      vendorName: mem.vendorName || "Nile Store",
-      name: mem.name,
-      price: Number(mem.price),
-      stock: Number(mem.stock || 0)
-    };
-  }
-
+  // Product not found in DB - return null rather than falling back to demo data.
+  // The checkout flow should reject orders with unavailable products.
   return null;
 }
 
+/**
+ * Resolve an active coupon code from the database or coupon model.
+ */
 async function resolveActiveCoupon(couponCode) {
   if (!couponCode || typeof couponCode !== "string") return null;
   const cleanCode = couponCode.trim().toUpperCase().replace(/\s+/g, "");
@@ -74,9 +67,13 @@ async function resolveActiveCoupon(couponCode) {
     if (dbCoupon) return dbCoupon;
   }
 
-  return memoryCoupons.find((c) => c.code === cleanCode && c.active) || null;
+  return null;
 }
 
+/**
+ * Verify that a user owns an order.
+ * Admins own all orders. Regular users own orders matching their userId or email.
+ */
 function userOwnsOrder(user, order) {
   if (!user || !order) return false;
   if (isAdminRole(user.role)) return true;
@@ -90,9 +87,9 @@ function userOwnsOrder(user, order) {
   return Boolean(userEmail && orderEmail && userEmail === orderEmail);
 }
 
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 // CREATE ORDER (CHECKOUT)
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 const createOrder = async (req, res) => {
   try {
     const {
@@ -141,6 +138,7 @@ const createOrder = async (req, res) => {
         });
       }
 
+      // Track stock adjustments for products coming from the database
       if (resolved.fromDb && resolved.productId) {
         dbStockAdjustments.push({ productId: resolved.productId, qty, name: resolved.name });
       }
@@ -155,6 +153,7 @@ const createOrder = async (req, res) => {
       });
     }
 
+    // Calculate totals server-side (never trust browser-submitted totals)
     const subtotal = Number(
       formattedItems.reduce((acc, it) => acc + it.price * it.quantity, 0).toFixed(2)
     );
@@ -171,6 +170,7 @@ const createOrder = async (req, res) => {
       discountAmount = Math.min(discountAmount, subtotal);
     }
 
+    // Shipping fee: free over $100, otherwise $15
     const shipping = subtotal > 100 ? 0 : 15;
     const tax = Number(((subtotal - discountAmount) * 0.05).toFixed(2));
     const totalAmount = Number((subtotal - discountAmount + shipping + tax).toFixed(2));
@@ -236,12 +236,12 @@ const createOrder = async (req, res) => {
       customerEmail,
       shippingAddress,
       items: formattedItems,
-      totalAmount,
       subtotal,
       discount: discountAmount,
       shippingFee: shipping,
       taxFee: tax,
       couponCode: appliedCouponCode,
+      totalAmount,
       paymentMethod,
       razorpayOrderId,
       razorpayPaymentId,
@@ -274,8 +274,6 @@ const createOrder = async (req, res) => {
       orderData._id = newOrder._id;
     }
 
-    memoryOrders.unshift(orderData);
-
     return res.status(201).json({
       success: true,
       message: "Order placed successfully!",
@@ -287,9 +285,9 @@ const createOrder = async (req, res) => {
   }
 };
 
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 // GET CUSTOMER'S ORDERS
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 const getMyOrders = async (req, res) => {
   try {
     const userId = req.user ? req.user._id || req.user.id : null;
@@ -313,21 +311,15 @@ const getMyOrders = async (req, res) => {
       }
     }
 
-    const list = memoryOrders.filter(
-      (o) =>
-        (userId && o.customerId && String(o.customerId) === String(userId)) ||
-        (userEmail && o.customerEmail && o.customerEmail.toLowerCase() === userEmail)
-    );
-
-    return res.status(200).json({ success: true, count: list.length, orders: list });
+    return res.status(200).json({ success: true, count: 0, orders: [] });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
 
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 // GET SINGLE ORDER (TRACKING)
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 const getOrderById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -337,10 +329,6 @@ const getOrderById = async (req, res) => {
       order = await Order.findOne({
         $or: [{ orderNumber: id }, ...(isValidObjectId(id) ? [{ _id: id }] : [])]
       }).lean();
-    }
-
-    if (!order) {
-      order = memoryOrders.find((o) => o.orderNumber === id || String(o._id) === id || o.id === id);
     }
 
     if (!order) {
@@ -357,9 +345,9 @@ const getOrderById = async (req, res) => {
   }
 };
 
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 // CANCEL ORDER
-// -------------------------------------------------------------
+// ------------------------------------------------------------------
 const cancelOrder = async (req, res) => {
   try {
     const { id } = req.params;
@@ -381,34 +369,14 @@ const cancelOrder = async (req, res) => {
         }
         dbOrder.status = "cancelled";
         await dbOrder.save();
-
-        const mem = memoryOrders.find((o) => o.orderNumber === dbOrder.orderNumber || String(o._id) === String(dbOrder._id));
-        if (mem) mem.status = "cancelled";
-
         return res.status(200).json({ success: true, message: "Order cancelled successfully." });
       }
     }
 
-    const mem = memoryOrders.find((o) => o.orderNumber === id || String(o._id) === id);
-    if (!mem) {
-      return res.status(404).json({ success: false, message: "Order not found." });
-    }
-
-    if (!userOwnsOrder(req.user, mem)) {
-      return res.status(403).json({ success: false, message: "Access denied. You do not own this order." });
-    }
-
-    if (!["pending", "processing"].includes(mem.status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot cancel an order with status "${mem.status}".`
-      });
-    }
-
-    mem.status = "cancelled";
-    return res.status(200).json({ success: true, message: "Order cancelled successfully." });
+    return res.status(404).json({ success: false, message: "Order not found." });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    console.error("Cancel order error:", error);
+    return res.status(500).json({ success: false, message: "Failed to cancel order.", error: error.message });
   }
 };
 

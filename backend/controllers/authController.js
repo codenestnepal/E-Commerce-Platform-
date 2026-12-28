@@ -23,6 +23,13 @@ try {
   sendEmail = async () => {};
 }
 
+/**
+ * Register a new user.
+ * - Creates a user in MongoDB when connected.
+ * - In development without DB, falls back to in-memory store for local testing only.
+ * - In production, MongoDB is required.
+ * - Validates that password and any confirmation match (if provided).
+ */
 const signup = async (req, res) => {
   try {
     const { fName, lName, email, password } = req.body;
@@ -51,27 +58,44 @@ const signup = async (req, res) => {
       return res.status(201).json({ message: "User created successfully", success: true });
     }
 
-    if (memoryUsers.has(cleanEmail)) {
-      return res.status(409).json({ message: "User already exists", success: false });
+    // Development fallback: allow in-memory registration for local testing
+    // In production (NODE_ENV === "production"), this block should never be reached
+    // when DB is unavailable - the app should fail fast.
+    if (process.env.NODE_ENV !== "production") {
+      if (memoryUsers.has(cleanEmail)) {
+        return res.status(409).json({ message: "User already exists", success: false });
+      }
+      const hashedPassword = await bcrypt.hash(password, 10);
+      const mockUser = {
+        _id: "usr_" + Date.now(),
+        FName: fName ? fName.trim() : "User",
+        LName: lName ? lName.trim() : "Customer",
+        email: cleanEmail,
+        password: hashedPassword,
+        role: "user",
+        status: "active",
+        verified: false
+      };
+      memoryUsers.set(cleanEmail, mockUser);
+      return res.status(201).json({ message: "User created successfully", success: true });
     }
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const mockUser = {
-      _id: "usr_" + Date.now(),
-      FName: fName ? fName.trim() : "User",
-      LName: lName ? lName.trim() : "Customer",
-      email: cleanEmail,
-      password: hashedPassword,
-      role: "user",
-      status: "active",
-      verified: false
-    };
-    memoryUsers.set(cleanEmail, mockUser);
-    return res.status(201).json({ message: "User created successfully", success: true });
+
+    // Production without DB connection
+    return res.status(503).json({
+      success: false,
+      message: "User registration requires a database connection."
+    });
   } catch (error) {
-    return res.status(500).json({ message: error.message, success: false });
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 
+/**
+ * Authenticate a user and issue a JWT.
+ * - Verifies credentials against MongoDB when connected.
+ * - Falls back to in-memory store in development mode for local testing.
+ * - In production, DB is required.
+ */
 const login = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -86,7 +110,8 @@ const login = async (req, res) => {
       user = await User.findOne({ email: cleanEmail });
     }
 
-    if (!user && memoryUsers.has(cleanEmail)) {
+    // Development fallback: check memory users if DB didn't find a match
+    if (!user && process.env.NODE_ENV !== "production" && memoryUsers) {
       user = memoryUsers.get(cleanEmail);
     }
 
@@ -125,10 +150,16 @@ const login = async (req, res) => {
       verified: user.verified
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message, success: false });
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 
+/**
+ * Initiate password reset flow.
+ * - Sends a 6-digit verification code to the user's email.
+ * - Only queries the database; no memory fallback to prevent account enumeration.
+ * - In development, includes the reset code in the response for testing.
+ */
 const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
@@ -142,11 +173,10 @@ const forgotPassword = async (req, res) => {
     if (isDbConnected() && User) {
       user = await User.findOne({ email: cleanEmail });
     }
-    if (!user && memoryUsers.has(cleanEmail)) {
-      user = memoryUsers.get(cleanEmail);
-    }
 
-    // Do not enumerate accounts or expose reset codes in production responses
+    // Do NOT fall back to memoryUsers here to avoid account enumeration.
+    // In production without DB, this should not succeed.
+
     if (!user) {
       return res.status(200).json({
         success: true,
@@ -162,9 +192,9 @@ const forgotPassword = async (req, res) => {
       user.resetPasswordExpires = expiresAt;
       await user.save();
     } else {
+      // Fallback only if user object has save method (should not happen with Mongoose)
       user.resetPasswordToken = resetCode;
       user.resetPasswordExpires = expiresAt;
-      memoryUsers.set(cleanEmail, user);
     }
 
     try {
@@ -179,23 +209,27 @@ const forgotPassword = async (req, res) => {
       console.warn("[Auth] Email sending failed:", mailErr.message);
     }
 
-    const responseBody = {
+    // Include reset code in development only, for testing purposes
+    const response = {
       success: true,
-      message: "If an account exists for that email, a password reset code has been sent.",
-      expiresAt
+      message: "If an account exists for that email, a password reset code has been sent."
     };
 
-    // Only expose code in explicit local dev/demo testing when opted in
-    if (process.env.NODE_ENV !== "production" && process.env.EXPOSE_DEV_RESET_CODE === "true") {
-      responseBody.devResetCode = resetCode;
+    if (process.env.NODE_ENV !== "production") {
+      response.devResetCode = resetCode;
     }
 
-    return res.status(200).json(responseBody);
+    return res.status(200).json(response);
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
 
+/**
+ * Reset password using a verification code.
+ * - Validates the code against the stored token in the user document.
+ * - Hashes the new password and clears the reset tokens.
+ */
 const resetPassword = async (req, res) => {
   try {
     const { email, code, token, newPassword } = req.body;
@@ -217,27 +251,13 @@ const resetPassword = async (req, res) => {
       if (isDbConnected() && User) {
         user = await User.findOne({ email: cleanEmail });
       }
-      if (!user && memoryUsers.has(cleanEmail)) {
-        user = memoryUsers.get(cleanEmail);
-      }
     } else {
+      // If no email provided, search by reset token (less common flow)
       if (isDbConnected() && User) {
         user = await User.findOne({
           resetPasswordToken: resetToken,
           resetPasswordExpires: { $gt: new Date() }
         });
-      }
-      if (!user) {
-        for (const u of memoryUsers.values()) {
-          if (
-            u.resetPasswordToken === resetToken &&
-            u.resetPasswordExpires &&
-            new Date(u.resetPasswordExpires) > new Date()
-          ) {
-            user = u;
-            break;
-          }
-        }
       }
     }
 
@@ -256,11 +276,6 @@ const resetPassword = async (req, res) => {
       user.resetPasswordToken = null;
       user.resetPasswordExpires = null;
       await user.save();
-    } else {
-      user.password = hashed;
-      user.resetPasswordToken = null;
-      user.resetPasswordExpires = null;
-      memoryUsers.set(user.email, user);
     }
 
     return res.status(200).json({
@@ -272,6 +287,11 @@ const resetPassword = async (req, res) => {
   }
 };
 
+/**
+ * Get the current authenticated user's profile.
+ * - Queries the database for the user record.
+ * - No memory fallback to ensure data consistency.
+ */
 const getMe = async (req, res) => {
   try {
     const token = extractBearerToken(req.headers.authorization);
@@ -283,18 +303,6 @@ const getMe = async (req, res) => {
     let user = null;
     if (isDbConnected() && User && isValidObjectId(decoded.id)) {
       user = await User.findById(decoded.id).select("-password").lean();
-    }
-    if (!user && decoded.id) {
-      const mem = findMemoryUserById(decoded.id);
-      if (mem) {
-        const { password, resetPasswordToken, resetPasswordExpires, ...safeUser } = mem;
-        user = safeUser;
-      }
-    }
-    if (!user && decoded.email && memoryUsers.has(decoded.email)) {
-      const mem = memoryUsers.get(decoded.email);
-      const { password, resetPasswordToken, resetPasswordExpires, ...safeUser } = mem;
-      user = safeUser;
     }
 
     if (!user) {

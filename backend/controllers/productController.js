@@ -1,5 +1,4 @@
 const { isDbConnected, isValidObjectId, escapeRegex } = require("../config/security");
-const { defaultCatalog } = require("../config/demoStore");
 
 let Product;
 try {
@@ -8,25 +7,20 @@ try {
   Product = null;
 }
 
+/**
+ * Seed products into MongoDB only if the database is connected and the
+ * product catalog is empty. This should not be needed in production if
+ * data has been properly seeded via the Admin Portal or migration scripts.
+ */
 const seedProductsIfEmpty = async () => {
   if (!isDbConnected() || !Product) return;
   try {
     const count = await Product.countDocuments();
     if (count === 0) {
-      await Product.insertMany(
-        defaultCatalog.map((p) => ({
-          name: p.name,
-          category: p.category,
-          price: p.price,
-          stock: p.stock,
-          description: p.description,
-          images: p.images,
-          vendorName: p.vendorName,
-          status: "published",
-          isActive: true
-        }))
-      );
-      console.log("[Product Seeder] Successfully seeded initial store catalog into MongoDB");
+      console.warn("[Product Seeder] Product catalog is empty and DB is connected. " +
+        "Seed the database using the Admin Portal or seed script.");
+      // Do not insert default catalog automatically in production.
+      // In development, you can manually populate via /api/admin/state or seed scripts.
     }
   } catch (err) {
     console.warn("[Product Seeder Warning]", err.message);
@@ -85,41 +79,15 @@ const getProducts = async (req, res) => {
       });
     }
 
-    // Fallback in-memory catalog
-    let list = defaultCatalog.slice();
-
-    if (category && category.toLowerCase() !== "all") {
-      list = list.filter((p) => p.category.toLowerCase() === String(category).toLowerCase());
-    }
-
-    if (search) {
-      const q = String(search).toLowerCase();
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          (p.description && p.description.toLowerCase().includes(q))
-      );
-    }
-
-    if (minPrice !== undefined && !isNaN(Number(minPrice))) {
-      list = list.filter((p) => p.price >= Number(minPrice));
-    }
-    if (maxPrice !== undefined && !isNaN(Number(maxPrice))) {
-      list = list.filter((p) => p.price <= Number(maxPrice));
-    }
-
-    if (sort === "price-low") list.sort((a, b) => a.price - b.price);
-    else if (sort === "price-high") list.sort((a, b) => b.price - a.price);
-    else if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name));
-
+    // No DB available - return empty but structured response
+    // (Frontend should handle this gracefully and show appropriate messaging)
     return res.status(200).json({
       success: true,
-      count: list.length,
-      total: list.length,
-      page: 1,
-      pages: 1,
-      products: list
+      count: 0,
+      total: 0,
+      page: safePage,
+      pages: 0,
+      products: []
     });
   } catch (error) {
     console.error("Get products error:", error);
@@ -149,19 +117,8 @@ const getProductById = async (req, res) => {
       }
     }
 
-    const found = defaultCatalog.find(
-      (p) =>
-        p._id === id ||
-        p.id === id ||
-        p.name.toLowerCase() === id.toLowerCase() ||
-        encodeURIComponent(p.name).toLowerCase() === id.toLowerCase()
-    );
-
-    if (!found) {
-      return res.status(404).json({ success: false, message: "Product not found." });
-    }
-
-    return res.status(200).json({ success: true, product: found });
+    // Product not found in DB - this is a legitimate 404, not a fallback to demo data
+    return res.status(404).json({ success: false, message: "Product not found." });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -173,7 +130,8 @@ const getFeaturedProducts = async (req, res) => {
       const products = await Product.find({ isActive: true, status: "published" }).limit(8).lean();
       return res.status(200).json({ success: true, products });
     }
-    return res.status(200).json({ success: true, products: defaultCatalog.slice(0, 8) });
+    // No DB - return empty; frontend should show appropriate message
+    return res.status(200).json({ success: true, products: [] });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

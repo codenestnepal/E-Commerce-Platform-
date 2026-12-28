@@ -1,6 +1,7 @@
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const dotenv = require("dotenv");
 const connectDB = require("./config/db");
 
@@ -21,6 +22,22 @@ const adminRoutes = require("./routes/adminRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 const couponRoutes = require("./routes/couponRoutes");
 
+// Security headers
+app.use(helmet());
+
+// CORS - configure for production security
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",")
+  : undefined;
+app.use(
+  cors({
+    origin: allowedOrigins || "*",
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    credentials: true,
+  })
+);
+
 dotenv.config();
 
 // Fail fast on missing JWT_SECRET in production
@@ -33,10 +50,9 @@ connectDB();
 const PORT = process.env.PORT || 5000;
 const app = express();
 
-// Middlewares
-app.use(cors());
-app.use(express.json({ limit: "6mb" }));
-app.use(express.urlencoded({ extended: true }));
+// Limit request body size
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 // Serve Frontend Static Assets
 const frontendPath = path.join(__dirname, "../frontend");
@@ -88,6 +104,17 @@ app.get("/", (req, res) => {
   res.sendFile(path.join(frontendPath, "index.html"), (err) => {
     if (err) res.send("Nile Backend is running!");
   });
+});
+
+// Centralized 404 handler for API routes
+app.use((req, res) => {
+  res.status(404).json({ success: false, message: "API endpoint not found." });
+});
+
+// Centralized error handler for all other routes
+app.use((err, req, res, next) => {
+  console.error("Unhandled error:", err.message || err);
+  res.status(500).json({ success: false, message: "Internal server error." });
 });
 
 app.listen(PORT, () => {

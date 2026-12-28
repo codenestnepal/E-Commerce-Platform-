@@ -84,7 +84,13 @@
             <form id="loginForm">
                 <input type="email" id="loginEmail" placeholder="Email Address" required autocomplete="username">
 
-                <input type="password" id="loginPassword" placeholder="Password" required autocomplete="current-password">
+                <div class="password-field">
+                    <input type="password" id="loginPassword" placeholder="Password" required autocomplete="current-password">
+                    <span class="eye-toggle" onclick="togglePassword(this, 'loginPassword')">
+                        <i class="fa-solid fa-eye"></i>
+                        <i class="fa-solid fa-eye-slash" style="display:none;"></i>
+                    </span>
+                </div>
 
                 <div class="options">
                     <label>
@@ -100,11 +106,9 @@
                 </button>
 
                 <div class="demo-bar">
-                    <div><span>Quick Demo Login:</span> Click below to autofill</div>
-                    <div class="demo-btns">
-                        <button type="button" class="demo-chip" onclick="fillCreds('admin@nile.com', 'Admin@123')">Admin</button>
-                        <button type="button" class="demo-chip" onclick="fillCreds('pat@mail.com', 'Admin@123')">Vendor (Pat)</button>
-                        <button type="button" class="demo-chip" onclick="fillCreds('elena@customer.com', 'Admin@123')">Customer</button>
+                    <div><span>Quick Demo Login:</span> Credentials are handled server-side.</div>
+                    <div class="demo-btns" style="justify-content: flex-start;">
+                        <button type="button" class="demo-chip" style="background: #64748b; color: white;">Use valid credentials</button>
                     </div>
                 </div>
 
@@ -224,6 +228,22 @@ form.addEventListener("submit", async (e) => {
         submitBtn.textContent = "Login";
     }
 });
+
+// Password visibility toggle
+function togglePassword(toggleEl, inputId) {
+    const input = document.getElementById(inputId);
+    const eyeIcons = toggleEl.querySelectorAll('i');
+    
+    if (input.type === 'password') {
+        input.type = 'text';
+        eyeIcons[0].style.display = 'none';
+        eyeIcons[1].style.display = 'block';
+    } else {
+        input.type = 'password';
+        eyeIcons[0].style.display = 'block';
+        eyeIcons[1].style.display = 'none';
+    }
+}
 </script>
 
 </body>

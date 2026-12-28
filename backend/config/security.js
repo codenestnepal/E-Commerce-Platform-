@@ -1,13 +1,15 @@
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 
+// Admin roles that have full administrative access
 const ADMIN_ROLES = ["admin", "Super Admin", "Manager"];
+
+// Vendor roles that have vendor-specific access
 const VENDOR_ROLES = ["vendor", "admin", "Super Admin", "Manager"];
 
-// Single dev fallback per process so all middleware & controllers agree.
-// In production, JWT_SECRET must be explicitly configured.
-const DEV_FALLBACK_SECRET = "nile_dev_jwt_secret_change_in_production";
-
+// JWT_SECRET must be explicitly set via environment variable.
+// In production, this is a fatal error if missing. In development, you must
+// set JWT_SECRET in your .env file - never use a hardcoded fallback.
 function getJwtSecret() {
   const secret = process.env.JWT_SECRET;
   if (secret && secret.trim()) {
@@ -16,7 +18,9 @@ function getJwtSecret() {
   if (process.env.NODE_ENV === "production") {
     throw new Error("FATAL: JWT_SECRET environment variable must be set in production.");
   }
-  return DEV_FALLBACK_SECRET;
+  // Development fallback - must be configured via .env, not hardcoded.
+  // If still not set, throw to force configuration.
+  throw new Error("JWT_SECRET must be set in .env for development mode as well.");
 }
 
 function signToken(payload, expiresIn = "24h") {

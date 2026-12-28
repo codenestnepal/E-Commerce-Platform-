@@ -98,12 +98,17 @@ const seedDatabaseIfNeeded = async () => {
   try {
     const userCount = await User.countDocuments();
     if (userCount === 0 && process.env.NODE_ENV !== "production") {
-      const hashedPassword = await bcrypt.hash(process.env.ADMIN_DEMO_PASSWORD || "Admin@123", 10);
-      await User.create([
-        { FName: "Platform", LName: "Admin", email: "admin@nile.com", password: hashedPassword, role: "Super Admin", status: "active", verified: true },
-        { FName: "Pat", LName: "Smith", email: "pat@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true },
-        { FName: "Sau", LName: "Rivera", email: "sau@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true }
-      ]);
+      const demoPassword = process.env.ADMIN_DEMO_PASSWORD;
+      if (!demoPassword) {
+        console.warn("[Admin Seeder] ADMIN_DEMO_PASSWORD not set; skipping demo account initialization.");
+      } else {
+        const hashedPassword = await bcrypt.hash(demoPassword, 10);
+        await User.create([
+          { FName: "Platform", LName: "Admin", email: "admin@nile.com", password: hashedPassword, role: "Super Admin", status: "active", verified: true },
+          { FName: "Pat", LName: "Smith", email: "pat@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true },
+          { FName: "Sau", LName: "Rivera", email: "sau@mail.com", password: hashedPassword, role: "vendor", status: "active", verified: true }
+        ]);
+      }
     }
 
     if (Category && (await Category.countDocuments()) === 0) {

@@ -60,9 +60,21 @@
 
                 <input type="email" id="signupEmail" placeholder="Email Address" required autocomplete="email">
 
-                <input type="password" id="signupPassword" placeholder="Password" required autocomplete="new-password">
+                <div class="password-field">
+                    <input type="password" id="signupPassword" placeholder="Password" required autocomplete="new-password">
+                    <span class="eye-toggle" onclick="togglePassword(this, 'signupPassword')">
+                        <i class="fa-solid fa-eye"></i>
+                        <i class="fa-solid fa-eye-slash" style="display:none;"></i>
+                    </span>
+                </div>
 
-                <input type="password" id="confirmPassword" placeholder="Confirm Password" required autocomplete="new-password">
+                <div class="password-field">
+                    <input type="password" id="confirmPassword" placeholder="Confirm Password" required autocomplete="new-password">
+                    <span class="eye-toggle" onclick="togglePassword(this, 'confirmPassword')">
+                        <i class="fa-solid fa-eye"></i>
+                        <i class="fa-solid fa-eye-slash" style="display:none;"></i>
+                    </span>
+                </div>
 
                 <label class="terms">
                     <input type="checkbox" id="termsAgree" required>
