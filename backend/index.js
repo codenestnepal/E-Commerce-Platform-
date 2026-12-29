@@ -82,9 +82,7 @@ app.get("/forgot-password", (req, res) => res.sendFile(path.join(frontendPath, "
 
 // Core API Routes
 app.use("/auth", authRoutes);
-app.use("/products", productRoutes);
 app.use("/api/v1/products", productRoutes);
-app.use("/api/products", productRoutes);
 app.use("/api/v1/orders", orderRoutes);
 app.use("/api/v1/payment", paymentRoutes);
 app.use("/api/v1/cart", cartRoutes);

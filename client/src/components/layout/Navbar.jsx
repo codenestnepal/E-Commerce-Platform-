@@ -2,8 +2,14 @@ import { Link, useNavigate } from "react-router-dom";
 import { useNile } from "../context/NileContext";
 
 export const Navbar = () => {
-  const { user, logout } = useNile();
+  const { user, logout, cartCount, wishlistCount, loadCounts } = useNile();
   const navigate = useNavigate();
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Re-count on mount
+  useEffect(() => {
+    loadCounts();
+  }, [loadCounts]);
 
   return (
     <nav className="nav-bar">
@@ -20,14 +26,21 @@ export const Navbar = () => {
       </ul>
 
       <div className="search-container">
-        <input type="text" placeholder="Search" />
-        <button><i className="fa-solid fa-magnifying-glass"></i></button>
+        <input
+          type="text"
+          placeholder="Search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+        />
+        <button onClick={() => navigate(`/search-results? q=${searchQuery}`)}>
+          <i className="fa-solid fa-magnifying-glass"></i>
+        </button>
       </div>
 
       <div className="wishlist">
         <a href="wishlist" title="Wishlist">
           <i className="fa-solid fa-heart"></i>
-          <span className="nav-count">{user && user.role !== "admin" ? wishlistCount : 0}</span>
+          <span className="nav-count">{wishlistCount}</span>
         </a>
       </div>
       <div className="cart">

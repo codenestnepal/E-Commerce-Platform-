@@ -1,10 +1,9 @@
 import { useState, useEffect, useParams } from "react";
-import { useNile } from "../context/NileContext";
-import { NileStore } from "../eComjs";
+import { useNile } from "../../context/NileContext";
 import { Link } from "react-router-dom";
 
 export const ProductDetailsPage = () => {
-  const { id, name, price } = useParams();
+  const { id } = useParams();
   const { user } = useNile();
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -24,7 +23,11 @@ export const ProductDetailsPage = () => {
       }
     };
 
-    loadProduct();
+    if (id) {
+      loadProduct();
+    } else {
+      setLoading(false);
+    }
   }, [id]);
 
   if (loading || !product) {
@@ -44,15 +47,15 @@ export const ProductDetailsPage = () => {
       <section className="product-details-section">
         <div className="product-gallery">
           <img
-            src={NileStore.safeImg(product.images && product.images[0])}
+            src={product.images && product.images[0]}
             alt={product.name}
-            onError="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800'"
             style={{ width: "100%", borderRadius: "8px", marginBottom: "16px" }}
+            onError="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800'"
           />
-          {product.images && product.images.length > 0 && product.images.map((img, i) => (
+          {product.images && product.images.length > 1 && product.images.map((img, i) => (
             <img
               key={i}
-              src={NileStore.safeImg(img)}
+              src={img}
               alt={`${product.name} image ${i}`}
               style={{ width: "200px", height: "200px", borderRadius: "8px", objectFit: "cover", margin: "8px", border: "1px solid #3a3737" }}
               onError="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800'"
@@ -61,39 +64,55 @@ export const ProductDetailsPage = () => {
         </div>
 
         <div className="product-info">
-          <h1 style={{ color: "#f2efe9", marginBottom: "8px" }}>{NileStore.esc(product.name)}</h1>
-          <p style={{ color: "#ff6347", fontSize: "18px", fontWeight: "700", marginBottom: "16px" }}>${Number(product.price).toFixed(2)}</p>
+          <h1 style={{ color: "#f2efe9", marginBottom: "8px" }}>{product.name}</h1>
+          <p style={{ color: "#ff6347", fontSize: "18px", fontWeight: "700", marginBottom: "16x" }}>${Number(product.price).toFixed(2)}</p>
 
           <div style={{ marginBottom: "16px" }}>
-            <span style={{ color: "#8c92ac", fontSize: "14px", marginRight: "8px" }}>{NileStore.esc(product.category || "General")}</span>
+            <span style={{ color: "#8c92ac", fontSize: "14px", marginRight: "8x" }}>{product.category || "General"}</span>
           </div>
 
-          <p style={{ color: "#64748b", lineHeight: "1.8", marginBottom: "24px" }}>{NileStore.esc(product.description || "No description available.")}</p>
+          <p style={{ color: "#64748b", lineHeight: "1.8", marginBottom: "24x" }}>{product.description || "No description available."}</p>
 
-          <div style={{ display: "flex", gap: "12px", marginBottom: "16px" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <input type="number" min="1" max="100" value="1" style={{ padding: "6px 12px", border: "1px solid #e2e8f0", borderRadius: "6px" }} />
+          <div style={{ display: "flex", gap: "12x", marginBottom: "16x" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "4x" }}>
+              <input type="number" min="1" max="100" value="1" style={{ padding: "6x 12x", border: "1px solid #e2e8f0", borderRadius: "6x" }} />
               <button style={{
-                background: "#ff6347", color: "#1d1c1c", border: "none", padding: "6px 12px",
-                borderRadius: "6px", cursor: "pointer", fontWeight: "700"
-              }} onClick={() => NileStore.addToCart(product)}>Add to Cart</button>
+                background: "#ff6347", color: "#1d1c1c", border: "none", padding: "6x 12x",
+                borderRadius: "6x", cursor: "pointer", fontWeight: "700"
+              }} onClick={() => {
+                if (!user || user.role !== "user") {
+                  alert("Please log in to add items to cart.");
+                  return;
+                }
+                fetch("/api/v1/cart", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${user.token || user}`
+                  },
+                  body: JSON.stringify({ productId: product._id, quantity: 1, name: product.name, price: product.price })
+                }).then(res => res.json())
+                  .then(data => {
+                    if (data.success) {
+                      alert("Item added to cart!");
+                    }
+                  });
+              }}>Add to Cart</button>
             </label>
             <button style={{
               width: "36px", height: "36px", background: "#1d1c1c", border: "1px solid #3a3737",
-              borderRadius: "6px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center"
+              borderRadius: "6x", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center"
             }} onClick={() => {
-              const isSaved = NileStore.toggleWishlist(product);
-              e.target?.parentElement?.previousElementSibling?.classList.toggle("active", isSaved);
-              e.target?.parentElement?.previousElementSibling?.innerHTML = `<i className="fa-${isSaved ? 'solid' : 'regular'} fa-heart" />`;
+              alert("Wishlist toggle - coming soon!");
             }}>
               <i className="fa-regular fa-heart" /></i>
             </button>
           </div>
 
           {user && user.role !== "admin" && (
-            <div style={{ marginTop: "32px", paddingTop: "16px", borderTop: "1px solid #3a3737" }}>
-              <h3 style={{ color: "#f2efe9", marginBottom: "12px" }}>You might also like</h3>
-              <p style={{ color: "#64748b", fontSize: "14px" }}>Other products in {NileStore.esc(product.category || "this category")}</p>
+            <div style={{ marginTop: "32x", paddingTop: "16x", borderTop: "1px solid #3a3737" }}>
+              <h3 style={{ color: "#f2efe9", marginBottom: "12x" }}>You might also like</h3>
+              <p style={{ color: "#64748b", fontSize: "14x" }}>Other products in {product.category || "this category"}</p>
             </div>
           )}
         </div>

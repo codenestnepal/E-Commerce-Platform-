@@ -7,6 +7,8 @@ export const NileProvider = ({ children }) => {
   const [token, setToken] = useState(localStorage.getItem("jwtToken"));
   const [cartCount, setCartCount] = useState(0);
   const [wishlistCount, setWishlistCount] = useState(0);
+  const [currentDiscount, setCurrentDiscount] = useState(0);
+  const [currentCouponCode, setCurrentCouponCode] = useState("");
 
   // Initialize from localStorage on mount
   useEffect(() => {
@@ -74,6 +76,8 @@ export const NileProvider = ({ children }) => {
     localStorage.removeItem("userEmail");
     setCartCount(0);
     setWishlistCount(0);
+    setCurrentDiscount(0);
+    setCurrentCouponCode("");
   };
 
   const register = (userData) => {
@@ -81,8 +85,54 @@ export const NileProvider = ({ children }) => {
     setToken(null);
   };
 
+  // Validate coupon code via API
+  const validateCoupon = async (code) => {
+    try {
+      const res = await fetch("/api/v1/coupons/validate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ code })
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.coupon) {
+        setCurrentDiscount(data.coupon.discount / 100);
+        setCurrentCouponCode(data.coupon.code);
+        return { success: true, discount: data.coupon.discount, code: data.coupon.code };
+      }
+      return { success: false, message: (data && data.message) || "Invalid coupon code" };
+    } catch (e) {
+      return { success: false, message: "Unable to validate coupon" };
+    }
+  };
+
+  // Simple toast notification system
+  const [toast, setToast] = useState({ show: false, message: "", type: "success" });
+
+  const showToast = (message, type = "success") => {
+    setToast({ show: true, message, type });
+    // Auto-dismiss after 3 seconds
+    const timer = setTimeout(() => setToast({ show: false, message: "", type }), 3000);
+    return () => clearTimeout(timer);
+  };
+
   return (
-    <NileContext.Provider value={{ user, token, login, logout, register, cartCount, wishlistCount }}>
+    <NileContext.Provider value={{ 
+      user, 
+      token, 
+      login, 
+      logout, 
+      register, 
+      cartCount, 
+      wishlistCount,
+      currentDiscount,
+      currentCouponCode,
+      loadCounts,
+      validateCoupon,
+      toast,
+      showToast
+    }}>
       {children}
     </NileContext.Provider>
   );

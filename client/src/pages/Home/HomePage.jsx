@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useNile } from "../context/NileContext";
-import { NileStore } from "../eComjs";
 import { Link } from "react-router-dom";
 
 export const HomePage = () => {
@@ -11,7 +10,7 @@ export const HomePage = () => {
   useEffect(() => {
     const loadHomeProducts = async () => {
       try {
-        const res = await fetch("/api/v1/products");
+        const res = await fetch("/api/v1/products?limit=8");
         const data = await res.json();
         if (data.success && data.products) {
           setProducts(data.products.slice(0, 8)); // Show first 8 products on home
@@ -38,7 +37,7 @@ export const HomePage = () => {
           {products.map((prod) => (
             <div key={prod._id || prod.id} className="home-card" onClick={() => window.location.href = `/product/${prod._id || prod.id}`}>
               <img
-                src={NileStore.safeImg(prod.images && prod.images[0])}
+                src={prod.images && prod.images[0]}
                 alt={prod.name}
                 onError="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'"
               />

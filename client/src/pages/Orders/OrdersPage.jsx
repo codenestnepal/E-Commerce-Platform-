@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNile } from "../context/NileContext";
+import { useNile } from "../../context/NileContext";
 import { Link } from "react-router-dom";
 
 export const OrdersPage = () => {
@@ -11,7 +11,7 @@ export const OrdersPage = () => {
     const loadOrders = async () => {
       try {
         const res = await fetch("/api/v1/orders/my-orders", {
-          headers: { Authorization: `Bearer ${user ? user._id || user.id : ""}` }
+          headers: { Authorization: `Bearer ${user ? user.token || user.id : ""}` }
         });
         const data = await res.json();
         if (data.success && data.orders) {
@@ -76,10 +76,10 @@ export const OrdersPage = () => {
 
                     ${order.shippingAddress && `
                       <p style={{ color: "#64748b", fontSize: "13px", marginBottom: "4px" }}>
-                        <strong>Ship to:</strong> ${NileStore.esc(order.shippingAddress.fullName)}
+                        <strong>Ship to:</strong> ${order.shippingAddress.fullName}
                       </p>
                       <p style={{ color: "#64748b", fontSize: "13px", marginBottom: "4px" }}>
-                        ${NileStore.esc(order.shippingAddress.address)}, ${NileStore.esc(order.shippingAddress.city)}
+                        ${order.shippingAddress.address}, ${order.shippingAddress.city}
                       </p>
                     `}
 

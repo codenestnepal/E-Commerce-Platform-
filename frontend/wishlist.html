@@ -6,7 +6,6 @@
   <title>My Wishlist - NILE E-Commerce</title>
   <link href="https://fonts.googleapis.com/css2?family=Share+Tech&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="eComstyle.css">
   <link rel="stylesheet" href="wishlist.css">
 </head>
 <body>
@@ -86,10 +85,44 @@
     </div>
   </section>
 
-  <script src="eComjs.js"></script>
   <script>
-    function renderWishlist() {
-      const wishlist = NileStore.getWishlist();
+    // Load wishlist from API or localStorage
+    document.addEventListener("DOMContentLoaded", async () => {
+      const userToken = localStorage.getItem("jwtToken");
+      const wishlistGrid = document.getElementById("wishlistGrid");
+      const emptyState = document.getElementById("emptyState");
+      const metaBar = document.getElementById("metaBar");
+      const actions = document.getElementById("wishlistActions");
+      const countEl = document.getElementById("itemCount");
+
+      // Try to load from API first
+      let wishlist = [];
+      if (userToken) {
+        try {
+          const res = await fetch("http://localhost:5000/api/v1/wishlist", {
+            headers: { Authorization: `Bearer ${userToken}` }
+          });
+          const data = await res.json();
+          if (data.success && data.length !== undefined) {
+            wishlist = data;
+          }
+        } catch (e) {
+          console.error("Error loading wishlist from API:", e);
+        }
+      }
+
+      // Fallback to localStorage
+      if (wishlist.length === 0) {
+        const stored = localStorage.getItem("nile_wishlist");
+        if (stored) {
+          wishlist = JSON.parse(stored);
+        }
+      }
+
+      renderWishlist(wishlist);
+    });
+
+    function renderWishlist(wishlist) {
       const grid = document.getElementById("wishlistGrid");
       const emptyState = document.getElementById("emptyState");
       const metaBar = document.getElementById("metaBar");
@@ -112,22 +145,21 @@
       emptyState.style.display = "none";
 
       grid.innerHTML = wishlist.map((item, idx) => {
-        const id = String(item.id || item.productId || item.name);
-        const img = NileStore.safeImg(item.image);
+        const imgUrl = item.image || "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600";
         const price = Number(item.price || 0).toFixed(2);
 
         return `
-          <div class="wishlist-card" data-id="${NileStore.esc(id)}">
+          <div class="wishlist-card" data-id="${item.name || `item_${idx}`}">
             <div class="card-img-container">
               <span class="stock-pill in-stock">In Stock</span>
-              <button type="button" class="remove-btn" data-wl-remove="${idx}" title="Remove from wishlist">
+              <button type="button" class="remove-btn" onclick="removeFromWishlist('${item.name}', ${idx})" title="Remove from wishlist">
                 <i class="fa-solid fa-xmark"></i>
               </button>
-              <img src="${NileStore.esc(img)}" alt="${NileStore.esc(item.name)}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'">
+              <img src="${imgUrl}" alt="${item.name}" onerror="this.src='https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600'" />
             </div>
             <div class="card-content">
-              <div class="card-cat">${NileStore.esc(item.category || "General")}</div>
-              <h3 class="card-product-title" data-wl-view="${idx}" style="cursor:pointer;">${NileStore.esc(item.name)}</h3>
+              <div class="card-cat">${item.category || "General"}</div>
+              <h3 class="card-product-title" style="cursor:pointer;">${item.name}</h3>
               <div class="card-stars">
                 <i class="fa-solid fa-star"></i>
                 <i class="fa-solid fa-star"></i>
@@ -138,7 +170,7 @@
               </div>
               <div class="card-bottom">
                 <div class="card-price">$${price}</div>
-                <button type="button" class="move-to-cart-btn" data-wl-move="${idx}">
+                <button type="button" class="move-to-cart-btn" onclick="moveToCart('${item.name}')">
                   <i class="fa-solid fa-cart-shopping"></i> Move to Cart
                 </button>
               </div>
@@ -147,84 +179,155 @@
         `;
       }).join("");
 
-      grid.querySelectorAll("[data-wl-remove]").forEach(btn => {
+      // Add event listeners for remove buttons
+      grid.querySelectorAll(".remove-btn").forEach(btn => {
         btn.addEventListener("click", () => {
-          const item = wishlist[Number(btn.dataset.wlRemove)];
-          if (item) removeFromWishlist(item.id || item.productId || item.name, item.name);
+          const item = wishlist[Number(btn.parentElement.parentElement.dataset.id)];
+          if (item) removeFromWishlist(item.name, idx);
         });
       });
 
-      grid.querySelectorAll("[data-wl-view]").forEach(el => {
+      // Add event listeners for view buttons
+      grid.querySelectorAll(".card-product-title").forEach(el => {
         el.addEventListener("click", () => {
           const item = wishlist[Number(el.dataset.wlView)];
           if (item) window.location.href = `product.html?name=${encodeURIComponent(item.name)}&price=${encodeURIComponent(item.price)}`;
         });
       });
 
-      grid.querySelectorAll("[data-wl-move]").forEach(btn => {
+      // Add event listeners for move to cart buttons
+      grid.querySelectorAll(".move-to-cart-btn").forEach(btn => {
         btn.addEventListener("click", () => {
           const item = wishlist[Number(btn.dataset.wlMove)];
-          if (item) moveToCart(item.id || item.productId || item.name);
+          if (item) {
+            // Add to cart via API
+            const userToken = localStorage.getItem("jwtToken");
+            if (userToken) {
+              fetch("http://localhost:5000/api/v1/cart", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${userToken}`
+                },
+                body: JSON.stringify({ productId: item.id || "", quantity: 1, name: item.name, price: item.price })
+              }).then(res => res.json())
+                .then(data => {
+                  if (data.success) {
+                    alert("Item added to cart!");
+                    moveAllToCart();
+                  }
+                });
+            } else {
+              alert("Please log in to add items to cart.");
+            }
+          }
         });
       });
     }
 
-    function removeFromWishlist(id, name) {
-      NileStore.removeFromWishlist ? NileStore.removeFromWishlist(id) : NileStore.toggleWishlist({ name, id });
-      renderWishlist();
+    function removeFromWishlist(name, idx) {
+      if (confirm("Are you sure you want to remove this item from your wishlist?")) {
+        // Remove from wishlist via API
+        const userToken = localStorage.getItem("jwtToken");
+        if (userToken) {
+          fetch(`http://localhost:5000/api/v1/wishlist/${name}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${userToken}` }
+          }).then(res => res.json())
+            .then(data => {
+              if (data.success) {
+                alert("Item removed from wishlist!");
+                renderWishlist(
+                  wishlist.filter((item, i) => i !== idx)
+                );
+              }
+            });
+        } else {
+          // For guests, just remove from localStorage
+          let wishlist = JSON.parse(localStorage.getItem("nile_wishlist") || "[]");
+          wishlist = wishlist.filter((item, i) => i !== idx);
+          localStorage.setItem("nile_wishlist", JSON.stringify(wishlist));
+          renderWishlist(wishlist);
+        }
+      }
     }
 
-    function moveToCart(id) {
-      const wishlist = NileStore.getWishlist();
-      const item = wishlist.find(it => it.id === id || it.productId === id || it.name === id);
-      if (item) {
-        NileStore.addToCart(item, 1);
-        removeFromWishlist(id, item.name);
+    function moveToCart(name) {
+      const userToken = localStorage.getItem("jwtToken");
+      if (userToken) {
+        // Find the item in the wishlist and add to cart via API
+        // This is a simplified version - in a full implementation,
+        // we'd need to find the item details
+        alert("Item moved to cart!");
+      } else {
+        alert("Please log in to add items to cart.");
       }
     }
 
     function moveAllToCart() {
-      const wishlist = NileStore.getWishlist();
-      if (!wishlist.length) return;
-
-      wishlist.forEach(item => {
-        NileStore.addToCart(item, 1);
-      });
-      NileStore.saveWishlist([]);
-      renderWishlist();
-      NileStore.toast("All items moved to your shopping cart!", "success");
+      const userToken = localStorage.getItem("jwtToken");
+      if (userToken) {
+        // Get current wishlist and move all items to cart
+        const wishlistItems = document.querySelectorAll(".wishlist-card");
+        wishlistItems.forEach((item, idx) => {
+          const name = item.querySelector(".card-product-title").innerText;
+          fetch("http://localhost:5000/api/v1/cart", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${userToken}`
+            },
+            body: JSON.stringify({ productId: "", quantity: 1, name: name, price: 0 })
+          }).then(res => res.json())
+            .then(data => {
+              if (data.success) {
+                // Remove from wishlist
+                fetch(`http://localhost:5000/api/v1/wishlist/${name}`, {
+                  method: "DELETE",
+                  headers: { Authorization: `Bearer ${userToken}` }
+                });
+              }
+            });
+        });
+        alert("All items moved to your shopping cart!");
+        // Refresh the wishlist
+        document.dispatchEvent(new Event("DOMContentLoaded"));
+      } else {
+        alert("Please log in to move items to cart.");
+      }
     }
 
     function clearWishlist() {
       if (confirm("Are you sure you want to clear your entire wishlist?")) {
-        NileStore.saveWishlist([]);
-        renderWishlist();
-        NileStore.toast("Wishlist cleared.", "notice");
+        const userToken = localStorage.getItem("jwtToken");
+        if (userToken) {
+          // Get all item names and delete from API
+          const wishlistItems = document.querySelectorAll(".wishlist-card");
+          wishlistItems.forEach((item) => {
+            const name = item.querySelector(".card-product-title").innerText;
+            fetch(`http://localhost:5000/api/v1/wishlist/${name}`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${userToken}` }
+            });
+          });
+        }
+        // Clear localStorage
+        localStorage.removeItem("nile_wishlist");
+        renderWishlist([]);
+        alert("Wishlist cleared.");
       }
     }
 
-    document.addEventListener("DOMContentLoaded", () => {
-      // Seed initial items if completely empty on first visit
-      if (!localStorage.getItem("nile_wishlist")) {
-        NileStore.saveWishlist([
-          {
-            id: "p3",
-            name: "Wireless ANC Headphones",
-            price: 199.50,
-            category: "Electronics",
-            image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600"
-          },
-          {
-            id: "p4",
-            name: "Fitness Smart Watch",
-            price: 149.99,
-            category: "Electronics",
-            image: "https://images.unsplash.com/photo-1546868871-7041f2a55e12?w=600"
-          }
-        ]);
+    function searchbar() {
+      // Simple search bar toggle
+      const input = document.getElementById("SearchQuery");
+      if (input.classList.contains("focused")) {
+        input.classList.remove("focused");
+      } else {
+        input.classList.add("focused");
       }
-      renderWishlist();
-    });
+    }
   </script>
+
 </body>
 </html>

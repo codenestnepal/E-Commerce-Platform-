@@ -6,8 +6,8 @@ const {
   getFeaturedProducts
 } = require("../controllers/productController");
 
-router.get("/featured", getFeaturedProducts);
-router.get("/:id", getProductById);
 router.get("/", getProducts);
+router.get("/:id", getProductById);
+router.get("/featured", getFeaturedProducts);
 
 module.exports = router;

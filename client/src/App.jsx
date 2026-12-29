@@ -1,6 +1,6 @@
 import { BrowserRouter as Router, Route, Routes, Link, useNavigate } from "react-router-dom";
 import { useState, useEffect } from "react";
-import { NileStore } from "./context/NileContext";
+import { NileProvider } from "./context/NileContext";
 import "./styles/main.css";
 
 // Common layout components
@@ -53,7 +53,7 @@ function App() {
 
   return (
     <Router>
-      <NileStore>
+      <NileProvider>
         <MainLayout>
           <Navbar />
           <Routes>
@@ -66,7 +66,7 @@ function App() {
             {/* Customer routes */}
             <Route path="/" element={<MainLayout><HomePage /></MainLayout />} />
             <Route path="shop" element={<MainLayout><ShopPage /></MainLayout />} />
-            <Route path="product/:id" element={<ProductDetailsPage />} />
+            <Route path="product/:id" element={<MainLayout><ProductDetailsPage /></MainLayout />} />
             <Route path="cart" element={<MainLayout><CartPage /></MainLayout />} />
             <Route path="checkout" element={<MainLayout><CheckoutPage /></MainLayout />} />
             <Route path="orders" element={<MainLayout><OrdersPage /></MainLayout />} />
@@ -83,7 +83,7 @@ function App() {
           </Routes>
         </MainLayout>
         <Footer />
-      </NileStore>
+      </NileProvider>
     </Router>
   );
 }
